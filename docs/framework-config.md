@@ -138,6 +138,29 @@ predict:
 
 通用推理入口只负责加载配置、按 `task.init_components` 初始化组件权重、准备输入 batch、运行模型并导出声明的组件状态路径。特定任务后处理不写在通用推理入口内；例如 occupancy 体素场到 OBJ 网格的 marching cubes 重建应放在 `utils` 中，并由 occupancy 专用推理入口在复用通用推理能力后显式调用。
 
+occupancy 网格推理入口使用同一个特定任务入口覆盖直接 occupancy VAE 和 surface-to-occupancy bridge。入口不根据组件类或组件名猜测语义，只读取 `predict.occ_mesh` 中显式声明的查询输入路径和 logits 输出路径：
+
+```yaml
+predict:
+  occ_mesh:
+    query_input_path: batch.pts_uniform
+    logits_path: pred.uniform_logits
+    mirror_query_paths: [batch.pts_nearSurface]
+    output_name: pred.mesh
+    bounds: [-1.0, 1.0]
+    resolution: 128
+    chunk_size: 65536
+    threshold: 0.0
+```
+
+第一版 occupancy 网格推理要求单样本 batch。用于 mesh 导出的 DataModule 或外部 `.npz` 输入必须让每次推理只包含一个样本；如果入口检测到 batch size 大于 1，应直接报错并提示把推理 batch size 调为 1。
+
+occupancy 网格推理入口仍应执行通用 `predict.exports`，用于导出输入 partial 点云、GT 点云或调试 tensor；marching cubes OBJ 是 `predict.occ_mesh` 声明的额外后处理产物，不替代通用导出。
+
+occupancy 网格推理入口文件命名为 `predict_occupancy_mesh.py`，并提供 `run_predict_occupancy_mesh(config_path)` 函数，便于脚本入口和测试复用。
+
+occupancy mesh OBJ 输出沿用通用推理的样本目录布局：`<predict.output_dir>/<sample_key>/<output_name>.obj`。例如 `output_name: pred.mesh` 会写出 `pred.mesh.obj`，并与同一样本的点云或调试导出放在同一目录。
+
 `predict.exports` 使用组件路径到导出格式的 mapping。`batch.*` 路径按 DataModule 字段名导出，`pred.*` / `vae.*` 等路径按组件状态导出。通用推理入口第一版支持：
 
 - `ply`：点云 tensor，形状为 `[N, 3]`。

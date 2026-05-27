@@ -13,6 +13,9 @@ from omegaconf import OmegaConf
 
 from framework.gui_export import build_graph_document, has_error_diagnostics
 from framework.gui_config_import import GUI_SESSION_SCHEMA_VERSION
+
+DEFAULT_BASE_CONFIG_PATH = "configs/base_train.yaml"
+
 _EXPERIMENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 _COMPONENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 _PATH_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -83,7 +86,7 @@ def _compile_session_to_config(session: Mapping[str, Any]) -> dict[str, Any]:
         if session.get("raw_overrides") is not None
         else {}
     )
-    base_config_path = metadata.get("base_config_path")
+    base_config_path = metadata.get("base_config_path", DEFAULT_BASE_CONFIG_PATH)
     if base_config_path:
         compiled["defaults"] = [_config_stem(str(base_config_path)), "_self_"]
 
@@ -191,10 +194,44 @@ def _diagnose_session(session: Mapping[str, Any]) -> list[dict[str, Any]]:
         )
 
     diagnostics.extend(_diagnose_component_params(session, start_index=len(diagnostics) + 1))
+    diagnostics.extend(_diagnose_required_training_nodes(session, start_index=len(diagnostics) + 1))
     diagnostics.extend(_diagnose_component_names_and_paths(session, start_index=len(diagnostics) + 1))
     diagnostics.extend(_diagnose_task_controls(session, start_index=len(diagnostics) + 1))
     diagnostics.extend(_diagnose_raw_override_conflicts(session, start_index=len(diagnostics) + 1))
     diagnostics.extend(_diagnose_dependency_cycles(session, start_index=len(diagnostics) + 1))
+    return diagnostics
+
+
+def _diagnose_required_training_nodes(session: Mapping[str, Any], *, start_index: int) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    if session.get("datamodule") is None:
+        diagnostics.append(
+            {
+                "id": _diagnostic_id(diagnostics, start_index=start_index),
+                "severity": "error",
+                "code": "MissingDataModule",
+                "message": "GUI export must include one datamodule node for the training config.",
+                "component": "datamodule",
+                "port": None,
+                "path": "datamodule",
+                "expected": "one datamodule node",
+                "actual": None,
+            }
+        )
+    if session.get("loss") is None:
+        diagnostics.append(
+            {
+                "id": _diagnostic_id(diagnostics, start_index=start_index),
+                "severity": "error",
+                "code": "MissingTaskLoss",
+                "message": "GUI export must include one task.loss node for the training config.",
+                "component": "task.loss",
+                "port": None,
+                "path": "loss",
+                "expected": "one loss node compiled to task.loss",
+                "actual": None,
+            }
+        )
     return diagnostics
 
 

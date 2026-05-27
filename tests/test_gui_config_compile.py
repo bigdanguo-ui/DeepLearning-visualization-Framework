@@ -27,7 +27,6 @@ class GuiConfigCompileTests(unittest.TestCase):
                     "schema_version": "gui.session.v1",
                     "metadata": {
                         "experiment_name": "visual_occ_test",
-                        "base_config_path": "configs/base_train.yaml",
                     },
                     "experiment": {
                         "name": "visual_occ_test",
@@ -37,15 +36,19 @@ class GuiConfigCompileTests(unittest.TestCase):
                         "target": "tests.fixtures.gui_components.GuiTestDataModule",
                         "params": {},
                     },
+                    "loss": {
+                        "target": "tests.fixtures.gui_components.GuiTestLoss",
+                        "params": {"prediction_path": "pred.result"},
+                    },
                     "components": [
                         {
-                            "name": "surface.point_embed",
-                            "target": "tests.fixtures.gui_components.PointEmbedForGuiTest",
+                            "name": "prediction",
+                            "target": "tests.fixtures.gui_components.PredictionEmitterForGuiTest",
                             "order": 0,
                             "enabled": True,
-                            "params": {"d_model": 16},
-                            "inputs": {"points": "batch.pts_surface"},
-                            "outputs": {"tokens": "vae.surface_tokens"},
+                            "params": {},
+                            "inputs": {},
+                            "outputs": {"result": "pred.result"},
                         }
                     ],
                 },
@@ -61,15 +64,16 @@ class GuiConfigCompileTests(unittest.TestCase):
             self.assertFalse((work_dir / "config-draft.json").exists())
 
             compiled = OmegaConf.load(config_path)
+            self.assertEqual(["base_train", "_self_"], list(compiled.defaults))
             self.assertEqual("visual_occ_test", compiled.experiment.name)
             self.assertEqual(
-                "tests.fixtures.gui_components.PointEmbedForGuiTest",
-                compiled.components["surface.point_embed"]._target_,
+                "tests.fixtures.gui_components.PredictionEmitterForGuiTest",
+                compiled.components.prediction._target_,
             )
-            self.assertEqual("batch.pts_surface", compiled.components["surface.point_embed"].inputs.points)
-            self.assertEqual("vae.surface_tokens", compiled.components["surface.point_embed"].outputs.tokens)
-            self.assertEqual(16, compiled.components["surface.point_embed"].d_model)
-            self.assertTrue(compiled.components["surface.point_embed"].enabled)
+            self.assertEqual("pred.result", compiled.components.prediction.outputs.result)
+            self.assertTrue(compiled.components.prediction.enabled)
+            self.assertEqual("framework.component_task.ComponentTask", compiled.task._target_)
+            self.assertEqual("tests.fixtures.gui_components.GuiTestLoss", compiled.task.loss._target_)
 
     def test_cli_reads_session_from_stdin_and_returns_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -84,14 +88,18 @@ class GuiConfigCompileTests(unittest.TestCase):
                     "target": "tests.fixtures.gui_components.GuiTestDataModule",
                     "params": {},
                 },
+                "loss": {
+                    "target": "tests.fixtures.gui_components.GuiTestLoss",
+                    "params": {"prediction_path": "pred.result"},
+                },
                 "components": [
                     {
-                        "name": "surface.point_embed",
-                        "target": "tests.fixtures.gui_components.PointEmbedForGuiTest",
+                        "name": "prediction",
+                        "target": "tests.fixtures.gui_components.PredictionEmitterForGuiTest",
                         "order": 0,
-                        "params": {"d_model": 16},
-                        "inputs": {"points": "batch.pts_surface"},
-                        "outputs": {"tokens": "vae.surface_tokens"},
+                        "params": {},
+                        "inputs": {},
+                        "outputs": {"result": "pred.result"},
                     }
                 ],
             }
@@ -136,6 +144,20 @@ class GuiConfigCompileTests(unittest.TestCase):
             self.assertEqual("InvalidExperimentName", result.diagnostics[0]["code"])
             self.assertEqual("metadata.experiment_name", result.diagnostics[0]["path"])
 
+    def test_compile_requires_datamodule_and_loss_for_training_config(self) -> None:
+        result = compile_gui_config(
+            session={
+                "schema_version": "gui.session.v1",
+                "metadata": {"experiment_name": "missing_required_nodes"},
+                "components": [],
+            },
+            out_path=Path("unused.yaml"),
+            project_root=REPO_ROOT,
+        )
+
+        self.assertEqual(1, result.exit_code)
+        self.assertEqual(["MissingDataModule", "MissingTaskLoss"], [item["code"] for item in result.diagnostics])
+
     def test_windows_reserved_experiment_name_with_extension_is_invalid(self) -> None:
         result = compile_gui_config(
             session={
@@ -166,13 +188,21 @@ class GuiConfigCompileTests(unittest.TestCase):
                     },
                     "components": [
                         {
-                            "name": "surface.point_embed",
-                            "target": "tests.fixtures.gui_components.PointEmbedForGuiTest",
+                            "name": "consumer",
+                            "target": "tests.fixtures.gui_components.LatentConsumerForGuiTest",
                             "order": 0,
-                            "inputs": {"points": "vae.missing_points"},
-                            "outputs": {"tokens": "vae.surface_tokens"},
+                            "inputs": {"latent": "vae.missing_latent"},
+                            "outputs": {"result": "pred.result"},
                         }
                     ],
+                    "datamodule": {
+                        "target": "tests.fixtures.gui_components.GuiTestDataModule",
+                        "params": {},
+                    },
+                    "loss": {
+                        "target": "tests.fixtures.gui_components.GuiTestLoss",
+                        "params": {"prediction_path": "pred.result"},
+                    },
                 },
                 out_path=config_path,
                 project_root=REPO_ROOT,
@@ -311,6 +341,10 @@ class GuiConfigCompileTests(unittest.TestCase):
                         "target": "tests.fixtures.gui_components.GuiTestLoss",
                         "params": {"prediction_path": "pred.result"},
                     },
+                    "datamodule": {
+                        "target": "tests.fixtures.gui_components.GuiTestDataModule",
+                        "params": {},
+                    },
                     "task": {
                         "freeze": {
                             "default": False,
@@ -388,6 +422,14 @@ class GuiConfigCompileTests(unittest.TestCase):
                         "other": {"_target_": "tests.fixtures.gui_components.PredictionEmitterForGuiTest"}
                     }
                 },
+                "datamodule": {
+                    "target": "tests.fixtures.gui_components.GuiTestDataModule",
+                    "params": {},
+                },
+                "loss": {
+                    "target": "tests.fixtures.gui_components.GuiTestLoss",
+                    "params": {"prediction_path": "pred.result"},
+                },
                 "components": [],
             },
             out_path=Path("unused.yaml"),
@@ -406,6 +448,14 @@ class GuiConfigCompileTests(unittest.TestCase):
                     "task": {
                         "freeze": {"default": True, "modules": [], "trainable_modules": []},
                     }
+                },
+                "datamodule": {
+                    "target": "tests.fixtures.gui_components.GuiTestDataModule",
+                    "params": {},
+                },
+                "loss": {
+                    "target": "tests.fixtures.gui_components.GuiTestLoss",
+                    "params": {"prediction_path": "pred.result"},
                 },
                 "components": [],
             },

@@ -41,7 +41,7 @@ Local: http://127.0.0.1:5173/
 9. 点击节点展开节点内部详情，编辑端口路径、参数、冻结状态和初始化 checkpoint。
 10. 确认或修改导出路径。
 11. 点击“编译 config.yaml”。
-12. 编译成功后，最终配置默认写到 `outputs/gui/<experiment_name>/config.yaml`。
+12. 编译成功后，最终配置默认写到 `configs/<experiment_name>.yaml`，可直接作为训练入口的 Hydra 配置名使用。
 
 ## 组件库刷新规则
 
@@ -124,13 +124,13 @@ python tools/import_gui_config.py --config configs/vae_3d_occ.yaml
 
 ```powershell
 cd D:\all_my_code\Brep_VAE
-python tools/compile_gui_config.py --session session.json --out outputs/gui/demo/config.yaml
+python tools/compile_gui_config.py --session session.json --out configs/demo.yaml
 ```
 
 也可以通过 stdin 提交会话：
 
 ```powershell
-Get-Content session.json | python tools/compile_gui_config.py --session - --out outputs/gui/demo/config.yaml
+Get-Content session.json | python tools/compile_gui_config.py --session - --out configs/demo.yaml
 ```
 
 ## 交互说明
@@ -161,7 +161,7 @@ Get-Content session.json | python tools/compile_gui_config.py --session - --out 
 - 编译成功才写出最终配置 YAML。
 - 编译失败不会覆盖已有成功配置。
 - 诊断只显示在前端，不要求写出诊断 JSON 文件。
-- 导出路径默认是 `outputs/gui/<experiment_name>/config.yaml`，可以改为仓库内相对 `.yaml` / `.yml` 路径；绝对路径、`..` 逃逸路径和非 YAML 后缀会被拒绝。
+- 导出路径默认是 `configs/<experiment_name>.yaml`，可以改为仓库内相对 `.yaml` / `.yml` 路径；绝对路径、`..` 逃逸路径和非 YAML 后缀会被拒绝。
 
 ## 常见问题
 
@@ -182,7 +182,7 @@ Get-Content session.json | python tools/compile_gui_config.py --session - --out 
 默认写到：
 
 ```text
-outputs/gui/<experiment_name>/config.yaml
+configs/<experiment_name>.yaml
 ```
 
-其中 `<experiment_name>` 来自 GUI 顶部的新建会话实验名或导入 YAML 时生成的实验名。也可以在界面中改成仓库内的相对 YAML 路径，例如 `configs/gui/demo.yaml`。
+其中 `<experiment_name>` 来自 GUI 顶部的新建会话实验名或导入 YAML 时生成的实验名。也可以在界面中改成仓库内的相对 YAML 路径，例如 `configs/demo_variant.yaml`。

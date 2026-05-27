@@ -1,0 +1,129 @@
+defaults:
+  - base_train
+  - _self_
+
+experiment:
+  name: Diffusion_surface2surface
+
+run:
+  devices: [4, 5, 6, 7]
+
+datamodule:
+  _target_: datamodule.npz.NPZDataModule
+
+  root: ${paths.dataset_root}/dataset/BuildingPCC/0329_tar/step3_compact
+
+  loader:
+    batch_size: ${run.batch_size}
+    num_workers: 8
+    pin_memory: true
+
+  train_dataset:
+    num_partial: 256
+    num_surface: 2048
+    num_nearSurface: 2048
+    num_uniform: 2048
+
+  val_dataset:
+    num_partial: 256
+    num_surface: 2048
+    num_gtCompletePC: 16384
+    num_gtMeshSamplePC: 16384
+
+task:
+  _target_: framework.component_task.ComponentTask
+  _recursive_: false
+  components: ${components}
+  loss:
+    _target_: model.losses.StateValueLoss
+    loss_path: pred.diffusion_loss
+  optimizer:
+    lr: 1.0e-4
+    weight_decay: 1.0e-2
+  freeze:
+    default: false
+    modules: [surface_point_decoder]
+    trainable_modules: []
+  init_components:
+    partial_condition_encoder:
+      checkpoint: ${paths.result_root}/EXP_latent_translation/Diffusion_surface2surface/checkpoint/last-v1.ckpt
+      strict_load: true
+    latent_edm_decoder:
+      checkpoint: ${paths.result_root}/EXP_latent_translation/Diffusion_surface2surface/checkpoint/last-v1.ckpt
+      strict_load: true
+    surface_point_decoder:
+      checkpoint: ${paths.result_root}/EXP_latent_translation/test_vae_surface2surface/checkpoint/last.ckpt
+      strict_load: true
+
+components:
+  partial_condition_encoder:
+    _target_: model.components.edm.PartialPointConditionEncoder
+    inputs:
+      points: batch.input_partialPC
+    outputs:
+      condition: cond.latent
+    input_dim: 3
+    hidden_dim: 512
+    latent_dim: 16
+    num_latent_tokens: 256
+    point_embed_hidden_dim: 48
+    depth: 0
+    num_heads: 8
+    d_head: 64
+    ff_mult: 4
+    drop_path_rate: 0.1
+
+  latent_edm_decoder:
+    _target_: model.components.edm.LatentEDMSampler
+    inputs:
+      condition: cond.latent
+    outputs:
+      pred_latent: pred.latent
+    n_latents: 256
+    channels: 16
+    d_model: 512
+    depth: 24
+    heads: 8
+    d_head: 64
+    ff_mult: 4
+    drop_path_rate: 0.1
+    time_embedding_channels: 256
+    time_embedding_max_positions: 10000.0
+    time_embedding_endpoint: false
+    sigma_min: 0.0
+    sigma_max: 80.0
+    sigma_data: 1.0
+    use_fp16: false
+    P_mean: -1.2
+    P_std: 1.2
+    num_steps: 18
+    rho: 7.0
+
+  surface_point_decoder:
+    _target_: model.components.vae_3d.SurfacePointVAEDecoder3D
+    inputs:
+      latent: pred.latent
+    outputs:
+      surface_points: pred.surface_points
+    d_model: 512
+    latent_length: 256
+    latent_dim: 16
+    shape_feature_depth: 24
+    num_points: 2048
+    depth: 4
+    heads: 8
+    d_head: 64
+    ff_mult: 4
+    drop_path_rate: 0.1
+
+    
+predict:
+  input: null
+  split: val
+  output_dir: ${experiment.result_dir}/${experiment.project}/${experiment.name}/predict
+  device: auto
+  limit: null
+  exports: 
+    batch.input_partialPC: ply
+    batch.gt_completePC: ply
+    pred.surface_points: ply

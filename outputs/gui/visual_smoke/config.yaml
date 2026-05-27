@@ -1,0 +1,10 @@
+experiment:
+  name: visual_smoke
+components:
+  surface.point_embed:
+    _target_: tests.fixtures.gui_components.PointEmbedForGuiTest
+    inputs:
+      points: batch.pts_surface
+    outputs:
+      tokens: vae.surface_tokens
+    d_model: 16

@@ -1,0 +1,14 @@
+{
+  "schema_version": "gui.graph.v1",
+  "metadata": {
+    "project_root": "D:\\all_my_code\\Brep_VAE",
+    "config_path": "D:\\all_my_code\\Brep_VAE\\outputs\\gui\\visual_occ\\config.yaml",
+    "generated_at": "2026-05-22T11:09:57+08:00",
+    "generator": "framework.gui_export",
+    "resolved": true
+  },
+  "groups": [],
+  "nodes": [],
+  "edges": [],
+  "diagnostics": []
+}

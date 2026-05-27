@@ -1,0 +1,121 @@
+paths:
+  result_root: ../result
+  dataset_root: /mnt/d
+experiment:
+  project: EXP_latent_translation
+  name: Bridge
+  result_dir: ${paths.result_root}
+  env:
+    HYDRA_FULL_ERROR: 1
+    HF_ENDPOINT: https://hf-mirror.com
+    HTTP_PROXY: http://172.31.178.17:7897
+    HTTPS_PROXY: http://172.31.178.17:7897
+  logging:
+    offline: false
+  display_name: sur2occ
+run:
+  devices:
+  - 0
+  batch_size: 64
+  resume_from_checkpoint: null
+  checkpoint_weights_only: false
+  steps:
+    total: 50000
+    warmup: 2000
+    log: 10
+    checkpoint: 2000
+    evaluation: 2000
+trainer:
+  devices: ${run.devices}
+  accumulate_grad_batches: 1
+  limit_val_batches: 5
+  precision: 32-true
+  gradient_clip_val: null
+  num_sanity_val_steps: 0
+predict:
+  input: null
+  split: val
+  output_dir: ${experiment.result_dir}/${experiment.project}/${experiment.name}/predict
+  device: auto
+  limit: null
+  exports: {}
+datamodule:
+  _target_: datamodule.npz.NPZDataModule
+  root: ''
+  loader:
+    batch_size: 1
+    num_workers: 0
+    pin_memory: true
+  train_dataset:
+    num_partial: null
+    num_surface: null
+    num_nearSurface: null
+    num_uniform: null
+    num_gtCompletePC: null
+    num_gtMeshSamplePC: null
+  val_dataset:
+    num_partial: null
+    num_surface: null
+    num_nearSurface: null
+    num_uniform: null
+    num_gtCompletePC: null
+    num_gtMeshSamplePC: null
+components:
+  surface_vae_encoder3_d:
+    _target_: model.components.vae_3d.SurfaceVAEEncoder3D
+    inputs:
+      points: batch.pts_surface
+    outputs:
+      latent: surface_vae_encoder3_d.latent
+      mean: surface_vae_encoder3_d.mean
+      logvar: surface_vae_encoder3_d.logvar
+      kl: surface_vae_encoder3_d.kl
+  surface_vae_encoder3_d_2:
+    _target_: model.components.vae_3d.SurfaceVAEEncoder3D
+    inputs:
+      points: batch.pts_surface
+    outputs:
+      latent: surface_vae_encoder3_d_2.latent
+      mean: surface_vae_encoder3_d_2.mean
+      logvar: surface_vae_encoder3_d_2.logvar
+      kl: surface_vae_encoder3_d_2.kl
+  bridge_mlp:
+    _target_: model.components.bridge.BridgeMLP
+    inputs:
+      source_latent: surface_vae_encoder3_d.latent
+    outputs:
+      target_latent: bridge_mlp.target_latent
+    source_latent_dim: 16
+    target_latent_length: 256
+    target_latent_dim: 16
+    d_model: 256
+    depth: 8
+    heads: 4
+    d_head: 64
+    ff_mult: 4
+    drop_path_rate: 0
+task:
+  _target_: framework.component_task.ComponentTask
+  _recursive_: false
+  components: ${components}
+  loss:
+    _target_: model.losses.LatentMSELoss
+    mse: 1
+    pred_latent_path: bridge_mlp.target_latent
+    target_latent_path: surface_vae_encoder3_d_2.latent
+  optimizer:
+    lr: 0.0001
+    weight_decay: 0.0
+  freeze:
+    default: false
+    modules:
+    - surface_vae_encoder3_d_2
+    - surface_vae_encoder3_d
+    trainable_modules: []
+  init_components:
+    surface_vae_encoder3_d:
+      checkpoint: ${paths.result_root}/EXP_latent_translation/test_vae_surface2surface/checkpoint/last.ckpt
+      strict_load: true
+    surface_vae_encoder3_d_2:
+      checkpoint: ${paths.result_root}/EXP_latent_translation/occupancy_vae/checkpoint/last.ckpt
+      strict_load: true

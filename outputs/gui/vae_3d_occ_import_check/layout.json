@@ -1,0 +1,49 @@
+{
+  "schema_version": "gui.layout.v1",
+  "metadata": {
+    "source": "framework.gui_config_import",
+    "source_config_path": "configs\\vae_3d_occ.yaml"
+  },
+  "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+  },
+  "nodes": [
+    {
+      "id": "datamodule",
+      "position": {
+        "x": 0,
+        "y": 120
+      },
+      "collapsed": false
+    },
+    {
+      "id": "vae_encoder",
+      "position": {
+        "x": 360,
+        "y": 80
+      },
+      "collapsed": false,
+      "internal_view": "compact"
+    },
+    {
+      "id": "vae_decoder",
+      "position": {
+        "x": 360,
+        "y": 260
+      },
+      "collapsed": false,
+      "internal_view": "compact"
+    },
+    {
+      "id": "task.loss",
+      "position": {
+        "x": 760,
+        "y": 120
+      },
+      "collapsed": false
+    }
+  ],
+  "groups": []
+}

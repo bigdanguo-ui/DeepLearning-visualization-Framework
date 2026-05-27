@@ -1,0 +1,43 @@
+paths:
+  result_root: ../result
+  dataset_root: /mnt/d
+
+experiment:
+  project: EXP_latent_translation
+  name: surface2surface
+  result_dir: ${paths.result_root}
+  env:
+    HYDRA_FULL_ERROR: 1
+    HF_ENDPOINT: "https://hf-mirror.com"
+    HTTP_PROXY: "http://172.31.178.17:7897"
+    HTTPS_PROXY: "http://172.31.178.17:7897"
+  logging:
+    offline: false
+
+run:
+  devices: [0]
+  batch_size: 64
+  resume_from_checkpoint: null
+  checkpoint_weights_only: false
+  steps:
+    total: 50000
+    warmup: 2000
+    log: 10
+    checkpoint: 2000
+    evaluation: 2000
+
+trainer:
+  devices: ${run.devices}
+  accumulate_grad_batches: 1
+  limit_val_batches: 5
+  precision: "32-true"
+  gradient_clip_val: null
+  num_sanity_val_steps: 0
+
+predict:
+  input: null
+  split: val
+  output_dir: ${experiment.result_dir}/${experiment.project}/${experiment.name}/predict
+  device: auto
+  limit: null
+  exports: {}

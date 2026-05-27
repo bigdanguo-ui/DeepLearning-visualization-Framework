@@ -1,0 +1,90 @@
+{
+  "schema_version": "gui.graph.v1",
+  "metadata": {
+    "project_root": "D:\\all_my_code\\Brep_VAE",
+    "config_path": "D:\\all_my_code\\Brep_VAE\\outputs\\gui\\visual_smoke\\config.yaml",
+    "generated_at": "2026-05-22T09:23:03+08:00",
+    "generator": "framework.gui_export",
+    "resolved": true
+  },
+  "groups": [],
+  "nodes": [
+    {
+      "id": "surface.point_embed",
+      "name": "surface.point_embed",
+      "order": 0,
+      "target": "tests.fixtures.gui_components.PointEmbedForGuiTest",
+      "enabled": true,
+      "params": {
+        "d_model": 16
+      },
+      "inputs": [
+        {
+          "name": "points",
+          "path": "batch.pts_surface",
+          "required": true,
+          "spec": {
+            "role": "point_cloud",
+            "shape": [
+              "B",
+              "N",
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tokens",
+          "path": "vae.surface_tokens",
+          "required": true,
+          "spec": {
+            "role": "point_tokens",
+            "shape": [
+              "B",
+              "N",
+              "C"
+            ],
+            "dtype": "float32",
+            "constraints": [
+              "C == d_model"
+            ]
+          }
+        }
+      ],
+      "structure": {
+        "sections": [
+          {
+            "name": "point embedding",
+            "role": "embedding",
+            "params": [
+              "d_model"
+            ],
+            "repeat_from": null,
+            "description": "project points into tokens"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge:batch.pts_surface->surface.point_embed.points",
+      "source": {
+        "component": null,
+        "port": null,
+        "path": "batch.pts_surface"
+      },
+      "target": {
+        "component": "surface.point_embed",
+        "port": "points",
+        "path": "batch.pts_surface"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    }
+  ],
+  "diagnostics": []
+}

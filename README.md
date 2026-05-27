@@ -1,0 +1,1 @@
+uv run train.py --config-name vae_3d

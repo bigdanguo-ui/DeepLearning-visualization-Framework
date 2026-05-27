@@ -1,0 +1,10 @@
+{
+  "schema_version": "gui.config_draft.v1",
+  "components": [],
+  "experiment": {
+    "name": "bridge_smoke_check"
+  },
+  "metadata": {
+    "experiment_name": "bridge_smoke_check"
+  }
+}

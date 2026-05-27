@@ -1,0 +1,79 @@
+defaults:
+  - base_train
+  - _self_
+
+experiment:
+  name: exp0409_vae_2d_topoB
+
+run:
+  devices: [0, 1, 2, 3]
+
+datamodule:
+  _target_: datamodule.npz_2d.NPZ2DDataModule
+
+  root: ${paths.dataset_root}/v0402_3d_bpcc/code/dataset_2d_simple
+
+  loader:
+    batch_size: ${run.batch_size}
+    num_workers: 8
+    pin_memory: true
+
+
+task:
+  _target_: framework.component_task.ComponentTask
+  _recursive_: false
+  components: ${components}
+  loss:
+    _target_: model.losses.VAE2DTopologyLoss
+    topo: 1.0
+    kl: 0.0001
+    pad_id: 0
+  optimizer:
+    lr: 1.0e-3
+    weight_decay: 1.0e-4
+  freeze:
+    default: true
+    modules: []
+    trainable_modules: [vae_decoder]
+  init_components:
+    vae_encoder:
+      checkpoint: ${paths.dataset_root}/v0402_3d_bpcc/result/BPCC3D/exp0409_vae_2d_field/checkpoint/step0004000.ckpt
+
+components:
+  vae_encoder:
+    _target_: model.components.vae_2d.PointSetVAEEncoder2D
+    inputs:
+      edge_points: batch.edge_point
+      shape_points: batch.shape_point
+      gvd_points: batch.gvd_point
+    outputs:
+      latent: vae.latent
+      mean: vae.mean
+      logvar: vae.logvar
+      kl: vae.kl
+      shape_feature: vae.shape_feature
+    d_model: 256
+    latent_length: 256
+    latent_num: 16
+    encoder_depth: 2
+    fusion_depth: 4
+    heads: 1
+    d_head: 32
+    point_embed_hidden_dim: 48
+    ff_mult: 4
+    drop_path_rate: 0.1
+
+  vae_decoder:
+    _target_: model.components.vae_2d.TopologyVAEDecoder2D
+    inputs:
+      shape_feature: vae.shape_feature
+      token_inputs: batch.edge_topology_tokens
+    outputs:
+      logits: pred.topology_logits
+    d_model: 256
+    vocab_size: 269
+    max_seq_len: 258
+    heads: 1
+    d_head: 32
+    ff_mult: 4
+    drop_path_rate: 0.1

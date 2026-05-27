@@ -1,0 +1,10 @@
+{
+  "schema_version": "gui.config_draft.v1",
+  "metadata": {
+    "experiment_name": "visual_occ"
+  },
+  "experiment": {
+    "name": "visual_occ"
+  },
+  "components": []
+}

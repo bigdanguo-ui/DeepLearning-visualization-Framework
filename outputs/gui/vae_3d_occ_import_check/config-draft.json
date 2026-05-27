@@ -1,0 +1,113 @@
+{
+  "schema_version": "gui.config_draft.v1",
+  "metadata": {
+    "project_root": "D:\\all_my_code\\Brep_VAE",
+    "experiment_name": "vae_3d_occ",
+    "base_config_path": "configs/base_train.yaml",
+    "source_config_path": "configs\\vae_3d_occ.yaml"
+  },
+  "experiment": {
+    "name": "exp0402_vae"
+  },
+  "raw_overrides": {
+    "run": {
+      "devices": [
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "task": {
+      "_target_": "framework.component_task.ComponentTask",
+      "_recursive_": false,
+      "optimizer": {
+        "lr": 0.0001,
+        "weight_decay": 0.01
+      },
+      "freeze": {
+        "default": false,
+        "modules": [],
+        "trainable_modules": []
+      },
+      "init_components": {}
+    }
+  },
+  "components": [
+    {
+      "name": "vae_encoder",
+      "target": "model.components.vae_3d.OccFeatureVAEEncoder3D",
+      "order": 0,
+      "inputs": {
+        "query_points": "batch.pts_uniform",
+        "occ": "batch.occ_uniform"
+      },
+      "outputs": {
+        "latent": "vae.latent",
+        "mean": "vae.mean",
+        "logvar": "vae.logvar",
+        "kl": "vae.kl",
+        "occ_feature": "occ.feature"
+      },
+      "params": {
+        "depth": 24,
+        "latent_length": 256,
+        "latent_dim": 16,
+        "point_embed_hidden_dim": 48,
+        "d_model": 512,
+        "heads": 8,
+        "d_head": 64,
+        "ff_mult": 4,
+        "drop_path_rate": 0.1
+      }
+    },
+    {
+      "name": "vae_decoder",
+      "target": "model.components.vae_3d.OccupancyVAEDecoder3D",
+      "order": 1,
+      "inputs": {
+        "shape_feature": "occ.feature",
+        "uniform_points": "batch.pts_uniform",
+        "near_surface_points": "batch.pts_nearSurface"
+      },
+      "outputs": {
+        "uniform_logits": "pred.uniform_logits",
+        "near_surface_logits": "pred.near_surface_logits",
+        "logits": "pred.logits"
+      },
+      "params": {
+        "point_embed_hidden_dim": 48,
+        "d_model": 512
+      }
+    }
+  ],
+  "datamodule": {
+    "target": "datamodule.npz.NPZDataModule",
+    "params": {
+      "root": "${paths.dataset_root}/dataset/BuildingPCC/0329_tar/step3_compact",
+      "loader": {
+        "batch_size": "${run.batch_size}",
+        "num_workers": 8,
+        "pin_memory": true
+      },
+      "train_dataset": {
+        "num_surface": 2048,
+        "num_nearSurface": 2048,
+        "num_uniform": 2048
+      },
+      "val_dataset": {
+        "num_surface": 2048,
+        "num_gtCompletePC": 16384,
+        "num_gtMeshSamplePC": 16384
+      }
+    }
+  },
+  "loss": {
+    "target": "model.losses.VAE3DOccupancyLoss",
+    "params": {
+      "uniform": 1.0,
+      "nearSurface": 0.1,
+      "kl": 1e-05
+    }
+  }
+}

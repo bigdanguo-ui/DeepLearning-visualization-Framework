@@ -1,0 +1,22 @@
+{
+  "schema_version": "gui.config_draft.v1",
+  "components": [
+    {
+      "inputs": {
+        "points": "batch.pts_surface"
+      },
+      "name": "surface.point_embed",
+      "outputs": {
+        "tokens": "vae.surface_tokens"
+      },
+      "params": {
+        "d_model": 16
+      },
+      "order": 0,
+      "target": "tests.fixtures.gui_components.PointEmbedForGuiTest"
+    }
+  ],
+  "metadata": {
+    "experiment_name": "visual_smoke"
+  }
+}

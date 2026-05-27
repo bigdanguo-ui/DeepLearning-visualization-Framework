@@ -1,0 +1,693 @@
+{
+  "schema_version": "gui.graph.v1",
+  "metadata": {
+    "project_root": "D:\\all_my_code\\Brep_VAE",
+    "config_path": "D:\\all_my_code\\Brep_VAE\\outputs\\gui\\bridge_compile_check\\config.yaml",
+    "generated_at": "2026-05-22T12:01:28+08:00",
+    "generator": "framework.gui_export",
+    "resolved": true
+  },
+  "groups": [],
+  "nodes": [
+    {
+      "id": "datamodule",
+      "name": "datamodule",
+      "order": -1000,
+      "target": "datamodule.npz.NPZDataModule",
+      "enabled": true,
+      "params": {
+        "root": "${paths.dataset_root}/dataset/BuildingPCC/0329_tar/step3_compact",
+        "loader": {
+          "batch_size": "${run.batch_size}",
+          "num_workers": 8,
+          "pin_memory": true
+        },
+        "train_dataset": {
+          "num_surface": 2048,
+          "num_nearSurface": 2048,
+          "num_uniform": 2048
+        },
+        "val_dataset": {
+          "num_surface": 2048,
+          "num_gtCompletePC": 16384,
+          "num_gtMeshSamplePC": 16384
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "input_partialPC",
+          "path": "batch.input_partialPC",
+          "required": true,
+          "spec": {
+            "role": "point_cloud",
+            "shape": [
+              "B",
+              "P",
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "gt_completePC",
+          "path": "batch.gt_completePC",
+          "required": true,
+          "spec": {
+            "role": "point_cloud",
+            "shape": [
+              "B",
+              16384,
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "gt_meshSamplePC",
+          "path": "batch.gt_meshSamplePC",
+          "required": true,
+          "spec": {
+            "role": "point_cloud",
+            "shape": [
+              "B",
+              16384,
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "norm_center",
+          "path": "batch.norm_center",
+          "required": true,
+          "spec": {
+            "role": "normalization_center",
+            "shape": [
+              "B",
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "norm_scale",
+          "path": "batch.norm_scale",
+          "required": true,
+          "spec": {
+            "role": "normalization_scale",
+            "shape": [
+              "B"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "pts_surface",
+          "path": "batch.pts_surface",
+          "required": true,
+          "spec": {
+            "role": "point_cloud",
+            "shape": [
+              "B",
+              2048,
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "sdf_surface",
+          "path": "batch.sdf_surface",
+          "required": true,
+          "spec": {
+            "role": "sdf_values",
+            "shape": [
+              "B",
+              2048
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "pts_nearSurface",
+          "path": "batch.pts_nearSurface",
+          "required": true,
+          "spec": {
+            "role": "query_points",
+            "shape": [
+              "B",
+              2048,
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "sdf_nearSurface",
+          "path": "batch.sdf_nearSurface",
+          "required": true,
+          "spec": {
+            "role": "sdf_values",
+            "shape": [
+              "B",
+              2048
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "occ_nearSurface",
+          "path": "batch.occ_nearSurface",
+          "required": true,
+          "spec": {
+            "role": "occupancy_values",
+            "shape": [
+              "B",
+              2048
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "pts_uniform",
+          "path": "batch.pts_uniform",
+          "required": true,
+          "spec": {
+            "role": "query_points",
+            "shape": [
+              "B",
+              2048,
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "sdf_uniform",
+          "path": "batch.sdf_uniform",
+          "required": true,
+          "spec": {
+            "role": "sdf_values",
+            "shape": [
+              "B",
+              2048
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "occ_uniform",
+          "path": "batch.occ_uniform",
+          "required": true,
+          "spec": {
+            "role": "occupancy_values",
+            "shape": [
+              "B",
+              2048
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "vae_encoder",
+      "name": "vae_encoder",
+      "order": 0,
+      "target": "model.components.vae_3d.OccFeatureVAEEncoder3D",
+      "enabled": true,
+      "params": {
+        "depth": 24,
+        "latent_length": 256,
+        "latent_dim": 16,
+        "point_embed_hidden_dim": 48,
+        "d_model": 512,
+        "heads": 8,
+        "d_head": 64,
+        "ff_mult": 4,
+        "drop_path_rate": 0.1
+      },
+      "inputs": [
+        {
+          "name": "query_points",
+          "path": "batch.pts_uniform",
+          "required": true,
+          "spec": {
+            "role": "query_points",
+            "shape": [
+              "B",
+              "N",
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "occ",
+          "path": "batch.occ_uniform",
+          "required": true,
+          "spec": {
+            "role": "occupancy_values",
+            "shape": [
+              "B",
+              "N"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "path": "vae.latent",
+          "required": true,
+          "spec": {
+            "role": "latent_tokens",
+            "shape": [
+              "B",
+              "L",
+              "D"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "mean",
+          "path": "vae.mean",
+          "required": true,
+          "spec": {
+            "role": "latent_tokens",
+            "shape": [
+              "B",
+              "L",
+              "D"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "logvar",
+          "path": "vae.logvar",
+          "required": true,
+          "spec": {
+            "role": "latent_tokens",
+            "shape": [
+              "B",
+              "L",
+              "D"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "kl",
+          "path": "vae.kl",
+          "required": true,
+          "spec": {
+            "role": "kl_loss",
+            "shape": [
+              "B"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "occ_feature",
+          "path": "occ.feature",
+          "required": true,
+          "spec": {
+            "role": "decoder_feature",
+            "shape": [
+              "B",
+              "L",
+              "C"
+            ],
+            "dtype": "float32",
+            "constraints": [
+              "C == d_model"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "vae_decoder",
+      "name": "vae_decoder",
+      "order": 1,
+      "target": "model.components.vae_3d.OccupancyVAEDecoder3D",
+      "enabled": true,
+      "params": {
+        "point_embed_hidden_dim": 48,
+        "d_model": 512
+      },
+      "inputs": [
+        {
+          "name": "shape_feature",
+          "path": "occ.feature",
+          "required": true,
+          "spec": {
+            "role": "decoder_feature",
+            "shape": [
+              "B",
+              "L",
+              "C"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "uniform_points",
+          "path": "batch.pts_uniform",
+          "required": true,
+          "spec": {
+            "role": "query_points",
+            "shape": [
+              "B",
+              "Q",
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "near_surface_points",
+          "path": "batch.pts_nearSurface",
+          "required": true,
+          "spec": {
+            "role": "query_points",
+            "shape": [
+              "B",
+              "Q",
+              3
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "uniform_logits",
+          "path": "pred.uniform_logits",
+          "required": true,
+          "spec": {
+            "role": "occupancy_logits",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "near_surface_logits",
+          "path": "pred.near_surface_logits",
+          "required": true,
+          "spec": {
+            "role": "occupancy_logits",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "logits",
+          "path": "pred.logits",
+          "required": true,
+          "spec": {
+            "role": "occupancy_logits",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "task.loss",
+      "name": "task.loss",
+      "order": 3,
+      "target": "model.losses.VAE3DOccupancyLoss",
+      "enabled": true,
+      "params": {
+        "uniform": 1,
+        "nearSurface": 0.1,
+        "kl": 1e-05
+      },
+      "inputs": [
+        {
+          "name": "pred.uniform_logits",
+          "path": "pred.uniform_logits",
+          "required": true,
+          "spec": {
+            "role": "occupancy_logits",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "pred.near_surface_logits",
+          "path": "pred.near_surface_logits",
+          "required": true,
+          "spec": {
+            "role": "occupancy_logits",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "batch.occ_uniform",
+          "path": "batch.occ_uniform",
+          "required": true,
+          "spec": {
+            "role": "occupancy_values",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "batch.occ_nearSurface",
+          "path": "batch.occ_nearSurface",
+          "required": true,
+          "spec": {
+            "role": "occupancy_values",
+            "shape": [
+              "B",
+              "Q"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        },
+        {
+          "name": "vae.kl",
+          "path": "vae.kl",
+          "required": true,
+          "spec": {
+            "role": "kl_loss",
+            "shape": [
+              "B"
+            ],
+            "dtype": "float32",
+            "constraints": []
+          }
+        }
+      ],
+      "outputs": []
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge:batch.pts_uniform->vae_encoder.query_points",
+      "source": {
+        "component": "datamodule",
+        "port": "pts_uniform",
+        "path": "batch.pts_uniform"
+      },
+      "target": {
+        "component": "vae_encoder",
+        "port": "query_points",
+        "path": "batch.pts_uniform"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:batch.occ_uniform->vae_encoder.occ",
+      "source": {
+        "component": "datamodule",
+        "port": "occ_uniform",
+        "path": "batch.occ_uniform"
+      },
+      "target": {
+        "component": "vae_encoder",
+        "port": "occ",
+        "path": "batch.occ_uniform"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:occ.feature->vae_decoder.shape_feature",
+      "source": {
+        "component": "vae_encoder",
+        "port": "occ_feature",
+        "path": "occ.feature"
+      },
+      "target": {
+        "component": "vae_decoder",
+        "port": "shape_feature",
+        "path": "occ.feature"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:batch.pts_uniform->vae_decoder.uniform_points",
+      "source": {
+        "component": "datamodule",
+        "port": "pts_uniform",
+        "path": "batch.pts_uniform"
+      },
+      "target": {
+        "component": "vae_decoder",
+        "port": "uniform_points",
+        "path": "batch.pts_uniform"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:batch.pts_nearSurface->vae_decoder.near_surface_points",
+      "source": {
+        "component": "datamodule",
+        "port": "pts_nearSurface",
+        "path": "batch.pts_nearSurface"
+      },
+      "target": {
+        "component": "vae_decoder",
+        "port": "near_surface_points",
+        "path": "batch.pts_nearSurface"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:pred.uniform_logits->task.loss.pred.uniform_logits",
+      "source": {
+        "component": "vae_decoder",
+        "port": "uniform_logits",
+        "path": "pred.uniform_logits"
+      },
+      "target": {
+        "component": "task.loss",
+        "port": "pred.uniform_logits",
+        "path": "pred.uniform_logits"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:pred.near_surface_logits->task.loss.pred.near_surface_logits",
+      "source": {
+        "component": "vae_decoder",
+        "port": "near_surface_logits",
+        "path": "pred.near_surface_logits"
+      },
+      "target": {
+        "component": "task.loss",
+        "port": "pred.near_surface_logits",
+        "path": "pred.near_surface_logits"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:batch.occ_uniform->task.loss.batch.occ_uniform",
+      "source": {
+        "component": "datamodule",
+        "port": "occ_uniform",
+        "path": "batch.occ_uniform"
+      },
+      "target": {
+        "component": "task.loss",
+        "port": "batch.occ_uniform",
+        "path": "batch.occ_uniform"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:batch.occ_nearSurface->task.loss.batch.occ_nearSurface",
+      "source": {
+        "component": "datamodule",
+        "port": "occ_nearSurface",
+        "path": "batch.occ_nearSurface"
+      },
+      "target": {
+        "component": "task.loss",
+        "port": "batch.occ_nearSurface",
+        "path": "batch.occ_nearSurface"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    },
+    {
+      "id": "edge:vae.kl->task.loss.vae.kl",
+      "source": {
+        "component": "vae_encoder",
+        "port": "kl",
+        "path": "vae.kl"
+      },
+      "target": {
+        "component": "task.loss",
+        "port": "vae.kl",
+        "path": "vae.kl"
+      },
+      "status": "ok",
+      "diagnostic_ids": []
+    }
+  ],
+  "diagnostics": []
+}

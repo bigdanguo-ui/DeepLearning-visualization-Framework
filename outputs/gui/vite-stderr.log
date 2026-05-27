@@ -1,0 +1,10 @@
+[2m09:33:07[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "position" in object literal[33m
+110 |        draggable: true,
+111 |        zIndex: 0,
+112 |        position: positionFor(options, group.id, { x: COMPONENT_X - 32, y: layout.y }),
+    |        ^
+113 |      };
+114 |    });
+[39m
+  Plugin: [35mvite:esbuild[39m
+  File: [36mD:/all_my_code/Brep_VAE/gui/src/graphAdapter.ts[39m

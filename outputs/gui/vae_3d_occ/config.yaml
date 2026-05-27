@@ -1,0 +1,76 @@
+run:
+  devices:
+  - 4
+  - 5
+  - 6
+  - 7
+task:
+  _target_: framework.component_task.ComponentTask
+  _recursive_: false
+  optimizer:
+    lr: 0.0001
+    weight_decay: 0.01
+  freeze:
+    default: false
+    modules: []
+    trainable_modules: []
+  init_components: {}
+  components: ${components}
+  loss:
+    _target_: model.losses.VAE3DOccupancyLoss
+    uniform: 1
+    nearSurface: 0.1
+    kl: 1.0e-05
+defaults:
+- base_train
+- _self_
+experiment:
+  name: exp0402_vae
+datamodule:
+  _target_: datamodule.npz.NPZDataModule
+  root: ${paths.dataset_root}/dataset/BuildingPCC/0329_tar/step3_compact
+  loader:
+    batch_size: ${run.batch_size}
+    num_workers: 8
+    pin_memory: true
+  train_dataset:
+    num_surface: 2048
+    num_nearSurface: 2048
+    num_uniform: 2048
+  val_dataset:
+    num_surface: 2048
+    num_gtCompletePC: 16384
+    num_gtMeshSamplePC: 16384
+components:
+  vae_encoder:
+    _target_: model.components.vae_3d.OccFeatureVAEEncoder3D
+    inputs:
+      query_points: batch.pts_uniform
+      occ: batch.occ_uniform
+    outputs:
+      latent: vae.latent
+      mean: vae.mean
+      logvar: vae.logvar
+      kl: vae.kl
+      occ_feature: occ.feature
+    depth: 24
+    latent_length: 256
+    latent_dim: 16
+    point_embed_hidden_dim: 48
+    d_model: 512
+    heads: 8
+    d_head: 64
+    ff_mult: 4
+    drop_path_rate: 0.1
+  vae_decoder:
+    _target_: model.components.vae_3d.OccupancyVAEDecoder3D
+    inputs:
+      shape_feature: occ.feature
+      uniform_points: batch.pts_uniform
+      near_surface_points: batch.pts_nearSurface
+    outputs:
+      uniform_logits: pred.uniform_logits
+      near_surface_logits: pred.near_surface_logits
+      logits: pred.logits
+    point_embed_hidden_dim: 48
+    d_model: 512

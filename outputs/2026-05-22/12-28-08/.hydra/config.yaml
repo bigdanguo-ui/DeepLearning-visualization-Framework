@@ -1,0 +1,99 @@
+paths:
+  result_root: ../result
+  dataset_root: /mnt/d
+experiment:
+  project: BPCC3D
+  name: test_vae_surface2surface
+  result_dir: ${paths.result_root}
+  env:
+    HYDRA_FULL_ERROR: 1
+    HF_ENDPOINT: https://hf-mirror.com
+    HTTP_PROXY: http://172.31.178.17:7897
+    HTTPS_PROXY: http://172.31.178.17:7897
+  logging:
+    offline: false
+run:
+  devices:
+  - 0
+  - 1
+  - 2
+  - 3
+  batch_size: 64
+  resume_from_checkpoint: null
+  checkpoint_weights_only: false
+  steps:
+    total: 50000
+    warmup: 2000
+    log: 10
+    checkpoint: 2000
+    evaluation: 2000
+trainer:
+  devices: ${run.devices}
+  accumulate_grad_batches: 1
+  limit_val_batches: 5
+  precision: 32-true
+  gradient_clip_val: null
+  num_sanity_val_steps: 0
+datamodule:
+  _target_: datamodule.npz.NPZDataModule
+  root: ${paths.dataset_root}/dataset/BuildingPCC/0329_tar/step3_compact
+  loader:
+    batch_size: ${run.batch_size}
+    num_workers: 8
+    pin_memory: true
+  train_dataset:
+    num_surface: 2048
+    num_nearSurface: 2048
+    num_uniform: 2048
+  val_dataset:
+    num_surface: 2048
+    num_gtCompletePC: 16384
+    num_gtMeshSamplePC: 16384
+task:
+  _target_: framework.component_task.ComponentTask
+  _recursive_: false
+  components: ${components}
+  loss:
+    _target_: model.losses.VAE3DSurfaceLoss
+    surface: 1.0
+    kl: 0.001
+  optimizer:
+    lr: 0.0001
+    weight_decay: 0.01
+  freeze:
+    default: false
+    modules: []
+    trainable_modules: []
+  init_components: {}
+components:
+  vae_encoder:
+    _target_: model.components.vae_3d.SurfaceVAEEncoder3D
+    inputs:
+      points: batch.pts_surface
+    outputs:
+      latent: vae.latent
+      mean: vae.mean
+      logvar: vae.logvar
+      kl: vae.kl
+    latent_length: 256
+    latent_dim: 16
+    point_embed_hidden_dim: 48
+    d_model: 512
+    ff_mult: 4
+    drop_path_rate: 0.1
+  surface_point_decoder:
+    _target_: model.components.vae_3d.SurfacePointVAEDecoder3D
+    inputs:
+      latent: vae.latent
+    outputs:
+      surface_points: pred.surface_points
+    d_model: 512
+    latent_length: 256
+    latent_dim: 16
+    shape_feature_depth: 24
+    num_points: 2048
+    depth: 4
+    heads: 8
+    d_head: 64
+    ff_mult: 4
+    drop_path_rate: 0.1

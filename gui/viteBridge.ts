@@ -126,7 +126,7 @@ export async function compileGuiConfigViaBridge(
   }
 
   const repoRoot = path.resolve(deps.repoRoot);
-  const defaultOutputPath = path.join("outputs", "gui", experimentName, "config.yaml");
+  const defaultOutputPath = path.join("configs", `${experimentName}.yaml`);
   const configPath = resolveRepoYamlPath(repoRoot, request.outputPath ?? defaultOutputPath, "outputPath");
   const outputDir = path.dirname(configPath);
   const compileScript = path.join(repoRoot, "tools", "compile_gui_config.py");

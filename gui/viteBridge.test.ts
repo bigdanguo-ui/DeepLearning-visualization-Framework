@@ -14,8 +14,8 @@ describe("compileGuiConfigViaBridge", () => {
   it("passes the in-memory session through stdin and reads only final config.yaml", async () => {
     const invocations: CommandInvocation[] = [];
     const repoRoot = path.resolve("D:/repo");
-    const outputDir = path.join(repoRoot, "outputs", "gui", "visual_test");
-    const configPath = path.join(outputDir, "config.yaml");
+    const outputDir = path.join(repoRoot, "configs");
+    const configPath = path.join(outputDir, "visual_test.yaml");
     const deps: BridgeDeps = {
       repoRoot,
       pythonExecutable: "python-test",

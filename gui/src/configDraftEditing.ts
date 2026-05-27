@@ -63,6 +63,7 @@ export function createConfigDraft({
     schema_version: "gui.session.v1",
     metadata: {
       experiment_name: name,
+      base_config_path: "configs/base_train.yaml",
     },
     experiment: {
       name,

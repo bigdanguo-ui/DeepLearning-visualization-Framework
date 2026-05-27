@@ -11,7 +11,7 @@ describe("config draft creation", () => {
 
     expect(draft).toMatchObject({
       schema_version: "gui.session.v1",
-      metadata: { experiment_name: "visual_occ" },
+      metadata: { experiment_name: "visual_occ", base_config_path: "configs/base_train.yaml" },
       experiment: { name: "visual_occ", display_name: "可视化 OCC" },
       components: [],
     });

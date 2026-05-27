@@ -87,7 +87,7 @@ export default function App() {
   const [selectedLossTarget, setSelectedLossTarget] = useState("");
   const [newComponentName, setNewComponentName] = useState("");
   const [importConfigPathInput, setImportConfigPathInput] = useState("configs/vae_3d_occ.yaml");
-  const [outputPathInput, setOutputPathInput] = useState("outputs/gui/visual_occ/config.yaml");
+  const [outputPathInput, setOutputPathInput] = useState("configs/visual_occ.yaml");
   const [templateNameInput, setTemplateNameInput] = useState("");
   const [templateComponentsInput, setTemplateComponentsInput] = useState("");
   const [templateDeleteName, setTemplateDeleteName] = useState("");
@@ -1892,7 +1892,7 @@ function suggestedComponentName(component: CatalogComponent): string {
 
 function defaultOutputPathForDraft(draft: ConfigDraft): string {
   const experimentName = experimentNameOfDraft(draft) || "visual_occ";
-  return `outputs/gui/${experimentName}/config.yaml`;
+  return `configs/${experimentName}.yaml`;
 }
 
 function parseComponentNameList(value: string): string[] {

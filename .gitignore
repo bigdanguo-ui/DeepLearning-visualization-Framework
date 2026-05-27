@@ -1,0 +1,11 @@
+test/*
+dataset/*
+docs/*
+outputs/*
+wandb/*
+.scratch/*
+.agents/*
+.pytest_cache/*
+prepare_data/*
+config/*
+!config/base_train.yaml

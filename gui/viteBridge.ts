@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -35,6 +36,14 @@ export interface CommandResult {
   stderr: string;
 }
 
+export interface SpawnedGuiJobProcess {
+  pid?: number;
+  stdout: { on: (event: "data", listener: (chunk: Buffer) => void) => unknown };
+  stderr: { on: (event: "data", listener: (chunk: Buffer) => void) => unknown };
+  on: (event: "close" | "error", listener: (...args: any[]) => void) => unknown;
+  kill: (signal?: NodeJS.Signals | number) => boolean;
+}
+
 export interface BridgeDeps {
   repoRoot: string;
   pythonExecutable?: string;
@@ -42,6 +51,8 @@ export interface BridgeDeps {
   readText?: (filePath: string) => Promise<string>;
   exists?: (filePath: string) => Promise<boolean>;
   runCommand?: (invocation: CommandInvocation) => Promise<CommandResult>;
+  spawnProcess?: (invocation: CommandInvocation) => SpawnedGuiJobProcess;
+  createJobId?: () => string;
 }
 
 export interface GraphDiagnostic {
@@ -104,6 +115,83 @@ export interface TemplateBridgeResponse {
   templatePath?: string;
   templates: Array<Record<string, any>>;
   error?: string;
+}
+
+export interface StartGuiJobRequest {
+  pageId: string;
+  jobType: "train" | "predict";
+  configPath: string;
+  outputRoot?: string;
+}
+
+export interface GuiJobEvent {
+  type: string;
+  job_id: string;
+  page_id: string;
+  [key: string]: unknown;
+}
+
+export interface ManagedGuiJob {
+  jobId: string;
+  pageId: string;
+  jobType: "train" | "predict";
+  status: "starting" | "running" | "completed" | "failed" | "cancelled" | "killed";
+  process: SpawnedGuiJobProcess;
+  events: GuiJobEvent[];
+  stdout: string;
+  stderr: string;
+  configPath?: string;
+  outputDir?: string;
+}
+
+export interface GuiJobRegistry {
+  jobs: Map<string, ManagedGuiJob>;
+}
+
+export interface StartGuiJobResponse {
+  ok: boolean;
+  jobId: string;
+  pageId: string;
+  jobType: "train" | "predict";
+  status: ManagedGuiJob["status"];
+}
+
+export interface GuiJobEventsRequest {
+  jobId: string;
+  after?: number;
+}
+
+export interface GuiJobEventsResponse {
+  ok: boolean;
+  jobId: string;
+  next: number;
+  events: GuiJobEvent[];
+  status: ManagedGuiJob["status"];
+}
+
+export interface StopGuiJobRequest {
+  jobId: string;
+  mode: "graceful" | "force";
+}
+
+export interface StopGuiJobResponse {
+  ok: boolean;
+  jobId: string;
+  mode: "graceful" | "force";
+  signal: NodeJS.Signals;
+}
+
+export interface GuiJobOutputsRequest {
+  jobId: string;
+}
+
+export interface GuiJobOutputsResponse {
+  ok: boolean;
+  jobId: string;
+  outputDir: string;
+  manifest: Record<string, unknown>;
+  stdout: string;
+  stderr: string;
 }
 
 const EXPERIMENT_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
@@ -255,7 +343,161 @@ export async function importGuiConfigViaBridge(
   };
 }
 
+export function createGuiJobRegistry(): GuiJobRegistry {
+  return { jobs: new Map() };
+}
+
+export async function startGuiJobViaBridge(
+  request: StartGuiJobRequest,
+  deps: BridgeDeps,
+  registry: GuiJobRegistry,
+): Promise<StartGuiJobResponse> {
+  if (request.jobType !== "train" && request.jobType !== "predict") {
+    throw new Error("jobType must be 'train' or 'predict'.");
+  }
+  if (!request.pageId) {
+    throw new Error("pageId is required.");
+  }
+
+  const repoRoot = path.resolve(deps.repoRoot);
+  const configPath = path.resolve(repoRoot, request.configPath);
+  assertPathInside(repoRoot, configPath, "configPath");
+  if (!/\.ya?ml$/i.test(configPath)) {
+    throw new Error("configPath must point to a .yaml or .yml file.");
+  }
+
+  const outputRoot = resolveRepoDirectory(repoRoot, request.outputRoot ?? "outputs/gui-jobs", "outputRoot");
+  const jobId = deps.createJobId?.() ?? defaultCreateJobId();
+  const runScript = path.join(repoRoot, "tools", "run_gui_job.py");
+  const invocation: CommandInvocation = {
+    command: deps.pythonExecutable ?? "python",
+    args: [
+      runScript,
+      "--job-type",
+      request.jobType,
+      "--job-id",
+      jobId,
+      "--page-id",
+      request.pageId,
+      "--source-config",
+      configPath,
+      "--output-root",
+      outputRoot,
+    ],
+    cwd: repoRoot,
+  };
+  const child = (deps.spawnProcess ?? spawnProcess)(invocation);
+  const job: ManagedGuiJob = {
+    jobId,
+    pageId: request.pageId,
+    jobType: request.jobType,
+    status: "starting",
+    process: child,
+    events: [],
+    stdout: "",
+    stderr: "",
+  };
+  registry.jobs.set(jobId, job);
+  attachGuiJobProcess(job);
+
+  return {
+    ok: true,
+    jobId,
+    pageId: request.pageId,
+    jobType: request.jobType,
+    status: job.status,
+  };
+}
+
+export function getGuiJobEventsViaBridge(
+  request: GuiJobEventsRequest,
+  registry: GuiJobRegistry,
+): GuiJobEventsResponse {
+  const job = registry.jobs.get(request.jobId);
+  if (!job) {
+    throw new Error(`unknown GUI job: ${request.jobId}`);
+  }
+  const start = Math.max(0, request.after ?? 0);
+  return {
+    ok: true,
+    jobId: job.jobId,
+    next: job.events.length,
+    events: job.events.slice(start),
+    status: job.status,
+  };
+}
+
+export function stopGuiJobViaBridge(
+  request: StopGuiJobRequest,
+  registry: GuiJobRegistry,
+): StopGuiJobResponse {
+  const job = registry.jobs.get(request.jobId);
+  if (!job) {
+    throw new Error(`unknown GUI job: ${request.jobId}`);
+  }
+  const signal: NodeJS.Signals = request.mode === "force" ? "SIGKILL" : "SIGINT";
+  job.process.kill(signal);
+  const event: GuiJobEvent =
+    request.mode === "force"
+      ? {
+          type: "job_killed",
+          job_id: job.jobId,
+          page_id: job.pageId,
+          job_type: job.jobType,
+          message: "Force kill requested; checkpoint is not guaranteed.",
+        }
+      : {
+          type: "job_cancel_requested",
+          job_id: job.jobId,
+          page_id: job.pageId,
+          job_type: job.jobType,
+          message: "Graceful stop requested.",
+        };
+  job.events.push(event);
+  applyGuiJobEvent(job, event);
+  return {
+    ok: true,
+    jobId: job.jobId,
+    mode: request.mode,
+    signal,
+  };
+}
+
+export async function listGuiJobOutputsViaBridge(
+  request: GuiJobOutputsRequest,
+  deps: BridgeDeps,
+  registry: GuiJobRegistry,
+): Promise<GuiJobOutputsResponse> {
+  const job = registry.jobs.get(request.jobId);
+  if (!job) {
+    throw new Error(`unknown GUI job: ${request.jobId}`);
+  }
+  if (!job.outputDir) {
+    throw new Error(`GUI job ${request.jobId} has not reported an output directory yet.`);
+  }
+
+  const repoRoot = path.resolve(deps.repoRoot);
+  const outputDir = path.resolve(repoRoot, job.outputDir);
+  assertPathInside(repoRoot, outputDir, "outputDir");
+  const runScript = path.join(repoRoot, "tools", "run_gui_job.py");
+  const commandResult = await (deps.runCommand ?? runCommand)({
+    command: deps.pythonExecutable ?? "python",
+    args: [runScript, "--list-outputs", "--output-dir", outputDir],
+    cwd: repoRoot,
+  });
+  const parsed = parseJsonObject(commandResult.stdout);
+  return {
+    ok: commandResult.exitCode === 0 && parsed?.schema_version === "gui.job_outputs.v1",
+    jobId: job.jobId,
+    outputDir,
+    manifest: parsed ?? {},
+    stdout: commandResult.stdout,
+    stderr: commandResult.stderr,
+  };
+}
+
 export function localGuiBridgePlugin(options: { repoRoot: string; pythonExecutable?: string }): Plugin {
+  const jobRegistry = createGuiJobRegistry();
   return {
     name: "brep-vae-local-gui-bridge",
     configureServer(server) {
@@ -352,6 +594,74 @@ export function localGuiBridgePlugin(options: { repoRoot: string; pythonExecutab
           sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
         }
       });
+
+      server.middlewares.use("/api/gui/run-jobs", async (req: any, res: any) => {
+        try {
+          const requestUrl = new URL(req.url ?? "/", "http://localhost");
+          const eventMatch = requestUrl.pathname.match(/^\/([^/]+)\/events$/);
+          const outputsMatch = requestUrl.pathname.match(/^\/([^/]+)\/outputs$/);
+          const stopMatch = requestUrl.pathname.match(/^\/([^/]+)\/stop$/);
+
+          if (req.method === "POST" && requestUrl.pathname === "/") {
+            const body = await readRequestJson(req);
+            const response = await startGuiJobViaBridge(
+              body as StartGuiJobRequest,
+              {
+                repoRoot: options.repoRoot,
+                pythonExecutable: options.pythonExecutable,
+              },
+              jobRegistry,
+            );
+            sendJson(res, 200, response);
+            return;
+          }
+
+          if (req.method === "GET" && eventMatch) {
+            const response = getGuiJobEventsViaBridge(
+              {
+                jobId: decodeURIComponent(eventMatch[1]),
+                after: Number(requestUrl.searchParams.get("after") ?? 0),
+              },
+              jobRegistry,
+            );
+            sendJson(res, 200, response);
+            return;
+          }
+
+          if (req.method === "GET" && outputsMatch) {
+            const response = await listGuiJobOutputsViaBridge(
+              {
+                jobId: decodeURIComponent(outputsMatch[1]),
+              },
+              {
+                repoRoot: options.repoRoot,
+                pythonExecutable: options.pythonExecutable,
+              },
+              jobRegistry,
+            );
+            sendJson(res, response.ok ? 200 : 422, response);
+            return;
+          }
+
+          if (req.method === "POST" && stopMatch) {
+            const body = await readRequestJson(req);
+            const response = stopGuiJobViaBridge(
+              {
+                jobId: decodeURIComponent(stopMatch[1]),
+                mode: (body as { mode?: "graceful" | "force" }).mode ?? "graceful",
+              },
+              jobRegistry,
+            );
+            sendJson(res, 200, response);
+            return;
+          }
+
+          res.statusCode = 405;
+          res.end("Method Not Allowed");
+        } catch (error) {
+          sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      });
     },
   };
 }
@@ -380,6 +690,15 @@ function resolveRepoYamlPath(repoRoot: string, relativePath: string, label: stri
   const extension = path.extname(relativePath).toLowerCase();
   if (extension !== ".yaml" && extension !== ".yml") {
     throw new Error(`${label} must end with .yaml or .yml.`);
+  }
+  const candidate = path.resolve(repoRoot, relativePath);
+  assertPathInside(repoRoot, candidate, label);
+  return candidate;
+}
+
+function resolveRepoDirectory(repoRoot: string, relativePath: string, label: string): string {
+  if (path.isAbsolute(relativePath)) {
+    throw new Error(`${label} must be a repository-relative path.`);
   }
   const candidate = path.resolve(repoRoot, relativePath);
   assertPathInside(repoRoot, candidate, label);
@@ -435,6 +754,80 @@ function runCommand(invocation: CommandInvocation): Promise<CommandResult> {
     });
     child.stdin.end(invocation.stdin ?? "");
   });
+}
+
+function spawnProcess(invocation: CommandInvocation): SpawnedGuiJobProcess {
+  return spawn(invocation.command, invocation.args, {
+    cwd: invocation.cwd,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function attachGuiJobProcess(job: ManagedGuiJob): void {
+  const pushStdout = createLineReader((line) => {
+    job.stdout += `${line}\n`;
+    const parsed = parseJsonObject(line) as GuiJobEvent | null;
+    if (parsed && typeof parsed.type === "string") {
+      job.events.push(parsed);
+      applyGuiJobEvent(job, parsed);
+    }
+  });
+  job.process.stdout.on("data", (chunk: Buffer) => pushStdout(chunk.toString("utf-8")));
+  job.process.stderr.on("data", (chunk: Buffer) => {
+    job.stderr += chunk.toString("utf-8");
+  });
+  job.process.on("close", (code: number | null) => {
+    if (job.status === "starting" || job.status === "running") {
+      job.status = code === 0 ? "completed" : "failed";
+    }
+  });
+  job.process.on("error", (error: Error) => {
+    job.stderr += error.message;
+    job.status = "failed";
+  });
+}
+
+function applyGuiJobEvent(job: ManagedGuiJob, event: GuiJobEvent): void {
+  if (typeof event.config_path === "string") {
+    job.configPath = event.config_path;
+  }
+  if (typeof event.output_dir === "string") {
+    job.outputDir = event.output_dir;
+  }
+  if (event.type === "job_started") {
+    job.status = "running";
+  } else if (event.type === "job_completed") {
+    job.status = "completed";
+  } else if (event.type === "job_failed") {
+    job.status = "failed";
+  } else if (event.type === "job_cancelled") {
+    job.status = "cancelled";
+  } else if (event.type === "job_killed") {
+    job.status = "killed";
+  }
+}
+
+function createLineReader(onLine: (line: string) => void): (chunk: string) => void {
+  let buffer = "";
+  return (chunk: string) => {
+    buffer += chunk;
+    while (true) {
+      const newlineIndex = buffer.indexOf("\n");
+      if (newlineIndex < 0) {
+        return;
+      }
+      const line = buffer.slice(0, newlineIndex).trim();
+      buffer = buffer.slice(newlineIndex + 1);
+      if (line) {
+        onLine(line);
+      }
+    }
+  };
+}
+
+function defaultCreateJobId(): string {
+  return `job_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | null {

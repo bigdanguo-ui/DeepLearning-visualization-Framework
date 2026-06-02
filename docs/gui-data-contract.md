@@ -22,6 +22,17 @@ React Flow 负责画布渲染、节点交互、自由连线和轻量提示。组
 
 前端可以刷新页面后丢失未导出的会话状态。若后续需要保存草稿，应另行设计持久化能力；第一版不要求任何草稿文件。
 
+## 多画布页面
+
+GUI 可以包含多个画布页面。每个画布页面是前端会话状态的上层容器，至少维护：
+
+- 一份前端会话状态。
+- 一份由前端会话状态和组件库生成的配置编排图。
+- 最近一次成功导入校验或编译生成的可运行 `config.yaml` 路径。
+- 当前页面关联的运行作业列表和最近作业摘要。
+
+多个画布页面可以并行存在，并可分别启动训练或推理作业。第一版不自动持久化完整前端会话草稿，也不写出 `config-draft.json`、`graph.json`、`layout.json` 之类中间文件。若需要恢复页面，用户应从最近配置路径重新导入已有 YAML；GUI 可以保存页面标题、最近配置路径、最近编译输出路径和作业历史摘要这类轻量页面索引状态，但不得把它当作可运行配置或完整草稿。
+
 ## 节点
 
 配置编排图固定包含一个 DataModule 起点节点和一个 loss 终点节点。普通模型组件可以有多个。
@@ -66,6 +77,28 @@ DataModule 连线规则：
 前端切换单个组件冻结状态时，只能更新 `task.freeze.modules` 或 `task.freeze.trainable_modules`，不得把冻结状态写入 `components.<component_name>`。组件名重命名或删除时，前端会话必须同步更新冻结策略中的组件名引用。
 
 组件初始化 checkpoint 只通过 `task.init_components.<component_name>.checkpoint` 声明。`task.init_components` 是稀疏 mapping：没有 checkpoint 的组件不写空占位。前端可以编辑 `checkpoint`、`strict_load` 和可选的 `source_component`，但不得把初始化 checkpoint 写入组件自身参数。组件名重命名或删除时，前端会话必须同步更新初始化策略中的组件名引用；如果仍需从旧 checkpoint 的旧组件名加载权重，保留 `source_component` 指向 checkpoint 内的源组件名。
+
+## 运行与推理策略编辑
+
+GUI 可以提供运行策略编辑视图，但它不是 YAML 文本编辑器。第一版只允许编辑这些运行策略受控字段：
+
+- `run.devices`
+- `run.batch_size`
+- `run.steps.total`
+- `run.steps.evaluation`
+- `run.steps.checkpoint`
+- `run.resume_from_checkpoint`
+
+GUI 可以提供推理策略编辑视图，但第一版只允许编辑这些推理策略受控字段：
+
+- `predict.input`
+- `predict.split`
+- `predict.output_dir`
+- `predict.device`
+- `predict.limit`
+- `predict.exports`
+
+这些字段修改后，当前前端会话应标记为待重新编译。开始训练或推理时，只能使用最近一次成功导入校验或编译生成的可运行 `config.yaml`；如果前端会话已经变更但尚未重新编译，运行按钮必须禁用或提示先编译。
 
 ## 前端轻量提示
 
@@ -124,6 +157,53 @@ framework/gui_config_compile.py
 
 编译成功时，配置编译器写出最终 `config.yaml`。不要求自动写出组件图 JSON；如果前端需要展示最终图，应直接用当前会话状态和编译结果在界面中更新。
 
+## GUI 运行控制台
+
+GUI 运行控制台用于基于可运行 `config.yaml` 启动、停止和观察真实训练或推理作业。它不直接运行前端会话状态，不解释 React Flow 状态，也不跳过配置编译器。
+
+第一版运行控制台至少支持：
+
+- 基于当前页面最近一次可运行 `config.yaml` 开始训练。
+- 基于当前页面最近一次可运行 `config.yaml` 开始通用推理。
+- 查看训练 loss 和其它标量指标曲线。
+- 请求优雅停止，并尽量让训练保存可恢复 checkpoint。
+- 请求强制终止，不保证保存 checkpoint。
+- 查看作业输出目录、作业配置和作业输出清单。
+
+每次启动作业前，GUI 应生成唯一 `job_id` 和唯一作业输出目录，并基于最近可运行 `config.yaml` 写出作业运行配置副本。作业运行配置副本可以注入唯一运行名或输出位置，避免多个并行作业共享同一个 `log/`、`checkpoint/` 或 `predict/` 目录。作业运行配置副本必须落盘到作业输出目录，作为本次实际运行的配置快照；它不是 GUI 草稿中间产物。GUI 也可以写出轻量 `gui-job.json` 这类作业元信息文件，只记录 job id、作业类型、源配置、作业配置、页面 id 和启动时间等摘要，不保存完整前端会话状态。
+
+多个画布页面可以并行启动多个运行作业。第一版不做自动 GPU 调度、排队、抢占或资源锁；如果多个作业可能使用同一设备或输出位置，GUI 只显示非阻断资源冲突提示，由用户决定是否继续。
+
+## 运行时事件流
+
+GUI 作业入口应输出机器可读运行时事件流，供 bridge 转发给前端。第一版事件只表达作业生命周期、导出和标量指标，不做普通训练 step 的组件级运行时执行追踪，也不传真实 tensor 内容。
+
+建议第一版事件类型包括：
+
+- `job_started`
+- `job_cancel_requested`
+- `job_cancelled`
+- `job_killed`
+- `job_failed`
+- `job_completed`
+- `artifact_exported`
+- `metric_updated`
+
+`metric_updated` 事件是前端训练指标视图的实时数据源。长期实验记录仍由 Lightning logger、TensorBoard 或 wandb 等训练日志系统负责；前端不直接解析 TensorBoard event 文件作为实时 loss 数据源。
+
+训练或推理运行中，前端可以在配置编排图节点和连线上显示作业活跃动画。该动画只表示作业处于活跃状态，不表示真实 tensor 沿某条 React Flow 边传输，也不能替代组件级运行时执行追踪。
+
+## 作业输出查看
+
+第一版输出查看只展示：
+
+- 作业输出目录。
+- 作业运行配置副本，例如 `<job_output_dir>/config.yaml`。
+- 作业元信息文件，例如 `<job_output_dir>/gui-job.json`。
+- 作业输出清单，例如 `checkpoint/*.ckpt`、`predict/**/*`、`log/*`。
+
+第一版不内置 OBJ、PLY、NPZ 或 tensor 预览器。几何或张量预览应作为后续独立能力设计。
+
 ## 导入已有 YAML
 
 导入已有 YAML 是前端交互能力，不要求生成中间文件。导入流程应由 Python 侧解析已有训练配置，并把解析出的会话状态直接返回给前端内存。
@@ -161,6 +241,9 @@ bridge 只允许：
 - 调用导入逻辑并返回前端会话状态。
 - 调用配置编译逻辑并在成功时返回或写出 `config.yaml`。
 - 把编译错误摘要返回给前端展示。
+- 调用白名单 GUI 作业入口启动训练或推理作业。
+- 管理 GUI 作业进程生命周期，并把运行时事件流转发给前端。
+- 处理优雅停止、强制终止和作业输出清单读取请求。
 
 bridge 不得：
 
@@ -169,6 +252,8 @@ bridge 不得：
 - 判断端口兼容性。
 - 生成或规范化最终 YAML。
 - 暴露任意命令执行接口。
+- 承担自动 GPU 调度、作业排队或资源抢占。
+- 把未编译前端会话状态当作训练或推理输入。
 
 ## 工程目录
 
@@ -188,6 +273,13 @@ Python 配置导入逻辑放在：
 
 ```text
 framework/gui_config_import.py
+```
+
+Python GUI 作业入口建议放在：
+
+```text
+tools/run_gui_job.py
+framework/gui_run_job.py
 ```
 
 后续若需要持久化草稿、布局或编译诊断，应作为新的能力单独设计，不要隐式恢复 `config-draft.json` / `graph.json` 文件式工作流。

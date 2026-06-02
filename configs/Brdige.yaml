@@ -1,0 +1,71 @@
+defaults:
+- base_train
+- _self_
+experiment:
+  name: Brdige
+  display_name: EDM
+datamodule:
+  _target_: datamodule.npz.NPZDataModule
+  root: ''
+  loader:
+    batch_size: 1
+    num_workers: 0
+    pin_memory: true
+  train_dataset:
+    num_partial: null
+    num_surface: null
+    num_nearSurface: null
+    num_uniform: null
+    num_gtCompletePC: null
+    num_gtMeshSamplePC: null
+  val_dataset:
+    num_partial: null
+    num_surface: null
+    num_nearSurface: null
+    num_uniform: null
+    num_gtCompletePC: null
+    num_gtMeshSamplePC: null
+components:
+  surface_vae_encoder3_d:
+    _target_: model.components.vae_3d.SurfaceVAEEncoder3D
+    inputs:
+      points: batch.pts_surface
+    outputs:
+      latent: surface_vae_encoder3_d.latent
+      mean: surface_vae_encoder3_d.mean
+      logvar: surface_vae_encoder3_d.logvar
+      kl: surface_vae_encoder3_d.kl
+  surface_vae_encoder3_d_2:
+    _target_: model.components.vae_3d.SurfaceVAEEncoder3D
+    inputs:
+      points: batch.pts_surface
+    outputs:
+      latent: surface_vae_encoder3_d_2.latent
+      mean: surface_vae_encoder3_d_2.mean
+      logvar: surface_vae_encoder3_d_2.logvar
+      kl: surface_vae_encoder3_d_2.kl
+  latent_edm_decoder:
+    _target_: model.components.edm.LatentEDMDecoder
+    inputs:
+      condition: surface_vae_encoder3_d.latent
+      target_latent: surface_vae_encoder3_d_2.latent
+    outputs:
+      diffusion_loss: latent_edm_decoder.diffusion_loss
+      pred_latent: latent_edm_decoder.pred_latent
+task:
+  _target_: framework.component_task.ComponentTask
+  _recursive_: false
+  components: ${components}
+  loss:
+    _target_: model.losses.StateValueLoss
+    loss_path: latent_edm_decoder.diffusion_loss
+  optimizer:
+    lr: 0.0001
+    weight_decay: 0.0
+  freeze:
+    default: false
+    modules:
+    - surface_vae_encoder3_d
+    - surface_vae_encoder3_d_2
+    trainable_modules: []
+  init_components: {}

@@ -2,12 +2,18 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   compileGuiConfigViaBridge,
+  createGuiJobRegistry,
   deleteComponentTemplateViaBridge,
+  getGuiJobEventsViaBridge,
   importGuiConfigViaBridge,
+  listGuiJobOutputsViaBridge,
   loadComponentCatalogViaBridge,
   saveComponentTemplateViaBridge,
+  startGuiJobViaBridge,
+  stopGuiJobViaBridge,
   type BridgeDeps,
   type CommandInvocation,
+  type SpawnedGuiJobProcess,
 } from "./viteBridge";
 
 describe("compileGuiConfigViaBridge", () => {
@@ -321,3 +327,270 @@ describe("importGuiConfigViaBridge", () => {
     ).rejects.toThrow("inside the repository root");
   });
 });
+
+describe("startGuiJobViaBridge", () => {
+  it("generates a job id and starts only the whitelisted GUI job entry", async () => {
+    const invocations: CommandInvocation[] = [];
+    const repoRoot = path.resolve("D:/repo");
+    const registry = createGuiJobRegistry();
+    const fakeProcess = fakeSpawnedProcess();
+
+    const response = await startGuiJobViaBridge(
+      {
+        pageId: "page-a",
+        jobType: "train",
+        configPath: path.join(repoRoot, "configs", "visual_source.yaml"),
+        outputRoot: "outputs/gui-jobs",
+      },
+      {
+        repoRoot,
+        pythonExecutable: "python-test",
+        createJobId: () => "job_0123456789abcdef",
+        spawnProcess: (invocation) => {
+          invocations.push(invocation);
+          return fakeProcess;
+        },
+      },
+      registry,
+    );
+
+    expect(response.ok).toBe(true);
+    expect(response.jobId).toBe("job_0123456789abcdef");
+    expect(registry.jobs.get("job_0123456789abcdef")?.pageId).toBe("page-a");
+    expect(invocations).toEqual([
+      {
+        command: "python-test",
+        args: [
+          path.join(repoRoot, "tools", "run_gui_job.py"),
+          "--job-type",
+          "train",
+          "--job-id",
+          "job_0123456789abcdef",
+          "--page-id",
+          "page-a",
+          "--source-config",
+          path.join(repoRoot, "configs", "visual_source.yaml"),
+          "--output-root",
+          path.join(repoRoot, "outputs", "gui-jobs"),
+        ],
+        cwd: repoRoot,
+      },
+    ]);
+  });
+
+  it("rejects configs outside the repository before spawning", async () => {
+    let spawned = false;
+
+    await expect(
+      startGuiJobViaBridge(
+        {
+          pageId: "page-a",
+          jobType: "predict",
+          configPath: "D:/outside/config.yaml",
+        },
+        {
+          repoRoot: path.resolve("D:/repo"),
+          spawnProcess: () => {
+            spawned = true;
+            return fakeSpawnedProcess();
+          },
+        },
+        createGuiJobRegistry(),
+      ),
+    ).rejects.toThrow("inside the repository root");
+    expect(spawned).toBe(false);
+  });
+
+  it("buffers JSONL runtime events by job id", async () => {
+    const repoRoot = path.resolve("D:/repo");
+    const registry = createGuiJobRegistry();
+    const fakeProcess = controllableSpawnedProcess();
+
+    await startGuiJobViaBridge(
+      {
+        pageId: "page-a",
+        jobType: "train",
+        configPath: path.join(repoRoot, "configs", "visual_source.yaml"),
+      },
+      {
+        repoRoot,
+        createJobId: () => "job_events",
+        spawnProcess: () => fakeProcess,
+      },
+      registry,
+    );
+
+    fakeProcess.emitStdout(
+      JSON.stringify({
+        type: "job_started",
+        job_id: "job_events",
+        page_id: "page-a",
+        config_path: "D:/repo/outputs/gui-jobs/run/config.yaml",
+        output_dir: "D:/repo/outputs/gui-jobs/run",
+      }) + "\n",
+    );
+    fakeProcess.emitStdout(
+      JSON.stringify({
+        type: "metric_updated",
+        job_id: "job_events",
+        page_id: "page-a",
+        metric: "loss",
+        value: 0.5,
+        stage: "train",
+      }) + "\n",
+    );
+
+    const response = getGuiJobEventsViaBridge({ jobId: "job_events", after: 1 }, registry);
+
+    expect(response.events.map((event) => event.type)).toEqual(["metric_updated"]);
+    expect(registry.jobs.get("job_events")?.status).toBe("running");
+    expect(registry.jobs.get("job_events")?.outputDir).toBe("D:/repo/outputs/gui-jobs/run");
+  });
+
+  it("sends distinct signals for graceful stop and force kill", async () => {
+    const repoRoot = path.resolve("D:/repo");
+    const registry = createGuiJobRegistry();
+    const fakeProcess = controllableSpawnedProcess();
+
+    await startGuiJobViaBridge(
+      {
+        pageId: "page-a",
+        jobType: "train",
+        configPath: path.join(repoRoot, "configs", "visual_source.yaml"),
+      },
+      {
+        repoRoot,
+        createJobId: () => "job_stop",
+        spawnProcess: () => fakeProcess,
+      },
+      registry,
+    );
+
+    const graceful = stopGuiJobViaBridge({ jobId: "job_stop", mode: "graceful" }, registry);
+    const forced = stopGuiJobViaBridge({ jobId: "job_stop", mode: "force" }, registry);
+
+    expect(graceful.ok).toBe(true);
+    expect(forced.ok).toBe(true);
+    expect(fakeProcess.signals).toEqual(["SIGINT", "SIGKILL"]);
+    expect(registry.jobs.get("job_stop")?.events.map((event) => event.type)).toEqual([
+      "job_cancel_requested",
+      "job_killed",
+    ]);
+  });
+
+  it("lists outputs through the whitelisted GUI job entry for a known job", async () => {
+    const repoRoot = path.resolve("D:/repo");
+    const registry = createGuiJobRegistry();
+    const fakeProcess = controllableSpawnedProcess();
+    const invocations: CommandInvocation[] = [];
+
+    await startGuiJobViaBridge(
+      {
+        pageId: "page-a",
+        jobType: "train",
+        configPath: path.join(repoRoot, "configs", "visual_source.yaml"),
+      },
+      {
+        repoRoot,
+        createJobId: () => "job_outputs",
+        spawnProcess: () => fakeProcess,
+      },
+      registry,
+    );
+    fakeProcess.emitStdout(
+      JSON.stringify({
+        type: "job_started",
+        job_id: "job_outputs",
+        page_id: "page-a",
+        output_dir: path.join(repoRoot, "outputs", "gui-jobs", "run"),
+      }) + "\n",
+    );
+
+    const response = await listGuiJobOutputsViaBridge(
+      { jobId: "job_outputs" },
+      {
+        repoRoot,
+        pythonExecutable: "python-test",
+        runCommand: async (invocation) => {
+          invocations.push(invocation);
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              schema_version: "gui.job_outputs.v1",
+              output_dir: path.join(repoRoot, "outputs", "gui-jobs", "run"),
+              files: { config: [path.join(repoRoot, "outputs", "gui-jobs", "run", "config.yaml")] },
+            }),
+            stderr: "",
+          };
+        },
+      },
+      registry,
+    );
+
+    expect(response.ok).toBe(true);
+    expect(invocations[0]).toEqual({
+      command: "python-test",
+      args: [
+        path.join(repoRoot, "tools", "run_gui_job.py"),
+        "--list-outputs",
+        "--output-dir",
+        path.join(repoRoot, "outputs", "gui-jobs", "run"),
+      ],
+      cwd: repoRoot,
+    });
+  });
+});
+
+function fakeSpawnedProcess(): SpawnedGuiJobProcess {
+  return {
+    pid: 123,
+    stdout: { on: () => undefined },
+    stderr: { on: () => undefined },
+    on: () => undefined,
+    kill: () => true,
+  };
+}
+
+function controllableSpawnedProcess(): SpawnedGuiJobProcess & {
+  emitStdout: (chunk: string) => void;
+  emitClose: (code: number) => void;
+  signals: Array<NodeJS.Signals | number | undefined>;
+} {
+  const stdoutListeners: Array<(chunk: Buffer) => void> = [];
+  const stderrListeners: Array<(chunk: Buffer) => void> = [];
+  const closeListeners: Array<(code: number) => void> = [];
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  return {
+    pid: 123,
+    signals,
+    stdout: {
+      on: (_event, listener) => {
+        stdoutListeners.push(listener);
+      },
+    },
+    stderr: {
+      on: (_event, listener) => {
+        stderrListeners.push(listener);
+      },
+    },
+    on: (event, listener) => {
+      if (event === "close") {
+        closeListeners.push(listener);
+      }
+    },
+    kill: (signal) => {
+      signals.push(signal);
+      return true;
+    },
+    emitStdout: (chunk) => {
+      for (const listener of stdoutListeners) {
+        listener(Buffer.from(chunk));
+      }
+    },
+    emitClose: (code) => {
+      for (const listener of closeListeners) {
+        listener(code);
+      }
+    },
+  };
+}

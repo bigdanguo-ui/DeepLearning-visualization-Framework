@@ -79,6 +79,73 @@ GUI 组件库必须同时导出可选 DataModule、模型组件和损失组件�
 
 目录语义修正采用直接迁移，不保留旧 `_target_` 兼容路径。例如损失组件迁入 `model.losses` 后，实验配置必须使用 `model.losses.*`，不继续支持 `framework.component_losses.*`。
 
+## GUI 受控运行字段
+
+GUI 可以编辑部分 `run` 和 `predict` 字段，但它不是 YAML 文本编辑器。字段被修改后，必须重新经过配置编译器生成可运行 `config.yaml`，才能交给训练或推理作业运行。
+
+第一版运行策略受控字段：
+
+```yaml
+run:
+  devices: [0]
+  batch_size: 64
+  resume_from_checkpoint: null
+  steps:
+    total: 50000
+    checkpoint: 2000
+    evaluation: 2000
+```
+
+这些字段分别对应 GUI 中的设备、批大小、恢复训练 checkpoint、最大步数、checkpoint 保存频率和验证频率。第一版不开放任意 `run.*` 字段，也不开放完整 `trainer.*` 编辑；`trainer` 仍作为直接传给 Lightning Trainer 的配置分组，由配置文件或后续高级能力管理。
+
+第一版推理策略受控字段：
+
+```yaml
+predict:
+  input: null
+  split: val
+  output_dir: ${experiment.result_dir}/${experiment.project}/${experiment.name}/predict
+  device: auto
+  limit: null
+  exports: {}
+```
+
+GUI 第一版只通过这些字段启动通用推理入口。`predict.occ_mesh`、`predict.geometry_metrics` 等特定任务后处理配置不在第一版运行控制台编辑范围内，后续应作为单独推理模式扩展。
+
+## GUI 作业运行配置
+
+GUI 运行控制台启动训练或推理时，只能使用最近一次成功导入校验或编译生成的可运行 `config.yaml`。如果前端会话已经变更但尚未重新编译，不能直接用该会话启动作业。
+
+每次启动 GUI 运行作业前，应基于最近可运行 `config.yaml` 生成一份作业运行配置副本，并写入唯一作业输出目录。该副本是本次实际运行的配置快照，不是 GUI 草稿中间产物。
+
+训练作业的唯一输出目录应避免复用原始实验目录。当前训练框架使用：
+
+```text
+<experiment.result_dir>/<experiment.project>/<experiment.name>/
+```
+
+作为训练根目录，因此 GUI 作业运行配置可以给 `experiment.name` 注入唯一运行名，例如：
+
+```text
+surface2surface_20260601_153012_a1b2
+```
+
+推理作业也应把 `predict.output_dir` 指向该作业独占目录下的推理输出位置，避免多个并行作业写入同一路径。
+
+建议作业输出目录至少包含：
+
+```text
+config.yaml
+gui-job.json
+log/
+checkpoint/
+predict/
+```
+
+`config.yaml` 是作业运行配置副本。`gui-job.json` 是轻量作业元信息文件，只记录 job id、作业类型、源配置路径、作业配置路径、页面 id 和启动时间等摘要，不保存完整前端会话状态。
+
+多个 GUI 作业可以并行运行，但第一版不做自动 GPU 调度、排队、抢占或资源锁。GUI 只能根据 `run.devices`、`trainer.devices` 或 `predict.device` 显示资源冲突提示，由用户决定是否继续启动。
+
 ## Checkpoint 语义
 
 本项目区分两类 checkpoint：
@@ -170,6 +237,39 @@ occupancy mesh OBJ 输出沿用通用推理的样本目录布局：`<predict.out
 通用推理入口不解析命令行参数。使用时只在 `Predict.py` 顶部指定 `CONFIG_PATH`，或在其它特定任务推理入口中调用 `run_predict(config_path)` / `load_predictor(config_path)`；输入来源、split、导出路径、导出格式、设备和数量限制都从 `predict.*` 读取，权重来源从 `task.init_components.*.checkpoint` 读取。
 
 通用推理入口默认使用 `predict.split: val`，也可显式指定 `test`；只有 DataModule 真正提供 `test_dataloader()` 时才能使用 test split。`predict.input` 为空时使用 DataModule；非空时走外部输入。外部输入第一版支持单个 `.npz` 文件或 `.npz` 目录，字段名必须与 DataModule batch 字段一致。
+
+## 几何后评估
+
+几何后评估用于在推理完成后比较预测几何产物和数据集真实几何，不属于训练 loss，也不进入 `components` 或 `task.loss`。第一版目标是计算 L1 Chamfer Distance，并支持预测或 GT 任一侧为 OBJ mesh 或 PLY 点云。
+
+几何后评估入口文件命名为 `evaluate_geometry.py`，并提供 `run_evaluate_geometry(config_path)` 函数；可复用核心逻辑放在 `utils/geometry_eval.py`。评估配置挂在 `predict.geometry_metrics` 下，不与 `predict.exports` 混用。
+
+```yaml
+predict:
+  geometry_metrics:
+    l1_chamfer:
+      pred_filename: pred.mesh.obj
+      gt_root: ${paths.dataset_root}/gt_mesh
+      gt_candidates: ["{sample_key}.obj", "{sample_key}.ply"]
+      output_dir: ${predict.output_dir}/geometry_metrics
+      sample_points: 10000
+      seed: 0
+      resample_pred: false
+      resample_gt: false
+      fail_fast: false
+```
+
+几何后评估读取已经落盘的推理产物和 GT 几何文件。预测文件默认沿用通用推理的样本目录布局，通过 `<predict.output_dir>/<sample_key>/<pred_filename>` 定位；GT 文件由 DataModule 提供的 `sample_key` 和评估配置中的根目录、文件名模板对应。DataModule 只负责提供样本身份，不在 batch 中直接塞入 mesh 文件内容。
+
+GT 几何文件必须通过显式模板匹配，不能由评估器扫描目录后模糊猜测。单一格式数据集可使用 `gt_pattern`，例如 `"{sample_key}.obj"`；混合格式数据集可使用 `gt_candidates`，例如 `["{sample_key}.obj", "{sample_key}.ply"]`，评估器按顺序查找，全部缺失时报错。
+
+OBJ 参与 L1CD 时必须先按三角面面积加权采样为点集；采样点数和随机种子由评估配置显式声明，保证可复现。PLY 在第一版一律作为点云输入，只读取 vertex xyz，即使文件包含 faces 也忽略；PLY 默认按原点集参与计算，不做隐式重采样，只有配置显式开启预测侧或 GT 侧重采样时才改变点集数量。
+
+`l1_cd` 的定义必须与训练侧 surface Chamfer 损失保持一致：`mean_x min_y ||x-y||_1 + mean_y min_x ||y-x||_1`，双向项相加，不除以 2。
+
+L1CD 评估必须同时写出逐样本 CSV 和汇总 JSON。逐样本 CSV 至少包含 `sample_key`、`pred_path`、`gt_path`、`l1_cd`、`pred_points` 和 `gt_points`；汇总 JSON 至少包含 `mean_l1_cd`、`median_l1_cd`、`num_samples`、`num_failed`、采样配置和失败样本列表。
+
+几何后评估默认遇到单样本失败时记录错误并继续处理后续样本；可通过 `fail_fast: true` 切换为首次失败即中断。预测文件缺失、GT 文件缺失、OBJ 没有 faces、PLY 空点云或采样失败都必须进入失败记录，不能静默跳过。
 
 ## 训练输出与冻结策略
 

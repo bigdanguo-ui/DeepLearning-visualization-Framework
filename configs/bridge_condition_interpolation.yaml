@@ -1,0 +1,45 @@
+defaults:
+  - base_train
+  - _self_
+
+experiment:
+  name: bridge_condition_interpolation
+
+bridge_condition_interpolation:
+  bridge_config: configs/Brdige.yaml
+  occ_config: configs/vae_3d_occ.yaml
+
+  point_encoder: surface_vae_encoder3_d
+  bridge_component: latent_edm_decoder
+  occ_decoder: vae_decoder
+  condition_output: mean
+
+  # 按你的实际训练结果修改这三组 checkpoint。
+  point_encoder_checkpoint: ${paths.result_root}/EXP_latent_translation/test_vae_surface2surface/checkpoint/last.ckpt
+  point_encoder_source_component: vae_encoder
+  bridge_checkpoint: ${paths.result_root}/EXP_latent_translation/Brdige/checkpoint/last.ckpt
+  bridge_source_component: latent_edm_decoder
+  occ_decoder_checkpoint: ${paths.result_root}/EXP_latent_translation/occupancy_vae/checkpoint/last.ckpt
+  occ_decoder_source_component: vae_decoder
+
+  input_a: null
+  input_b: null
+  split: val
+  index_a: 0
+  index_b: 1
+
+  steps: 9
+  seed: 0
+  device: auto
+  output_dir: ${experiment.result_dir}/${experiment.project}/${experiment.name}/predict
+
+  resolution: 64
+  chunk_size: 65536
+  threshold: 0.0
+  bounds: [-1.0, 1.0]
+
+  num_steps: null
+  rho: null
+  logits_key: uniform_logits
+  allow_random_weights: false
+  progress: true

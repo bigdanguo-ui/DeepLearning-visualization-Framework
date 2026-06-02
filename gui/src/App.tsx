@@ -53,6 +53,31 @@ import {
   compileDiagnosticsFromResponse,
   experimentNameOfDraft,
 } from "./configDraft";
+import { getGuiJobEvents, getGuiJobOutputs, startGuiJob, stopGuiJob } from "./runConsoleClient";
+import {
+  applyRunConsoleEvent,
+  attachJobOutputManifest,
+  canStartRunJob,
+  createCanvasPage,
+  createRunConsoleState,
+  isActiveJob,
+  markPageDirty,
+  markPageRunnableConfig,
+  registerStartedJob,
+  resourceConflictWarnings,
+  type JobType,
+  type RunConsoleState,
+  type RunJobSummary,
+} from "./runConsoleState";
+import {
+  declaredDevicesFromDraft,
+  predictRunPolicyFromDraft,
+  trainingRunPolicyFromDraft,
+  updatePredictRunPolicy,
+  updateTrainingRunPolicy,
+  type PredictRunPolicyForm,
+  type TrainingRunPolicyForm,
+} from "./runPolicyEditing";
 import type { NodePatch, PortPathPatch } from "./graphEditing";
 import type { ComponentStructure, GraphDiagnostic, GraphDocument, GraphPort } from "./graphContract";
 
@@ -65,6 +90,8 @@ const nodeTypes = {
   externalInput: ExternalInputNode,
   packageGroup: PackageGroupNode,
 };
+
+const DEFAULT_PAGE_ID = "page-main";
 
 export default function App() {
   const [graph, setGraph] = useState<GraphDocument | null>(null);
@@ -94,6 +121,15 @@ export default function App() {
   const [templateState, setTemplateState] = useState<"idle" | "running" | "success" | "error">("idle");
   const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [importState, setImportState] = useState<"idle" | "running" | "success" | "error">("idle");
+  const [runConsole, setRunConsole] = useState<RunConsoleState>(() => ({
+    ...createRunConsoleState(),
+    activePageId: DEFAULT_PAGE_ID,
+    pages: {
+      [DEFAULT_PAGE_ID]: createCanvasPage({ pageId: DEFAULT_PAGE_ID, title: "主画布" }),
+    },
+  }));
+  const [jobEventCursors, setJobEventCursors] = useState<Record<string, number>>({});
+  const [runMessage, setRunMessage] = useState<string | null>(null);
 
   const refreshCatalog = useCallback(async () => {
     const loadedCatalog = await loadComponentCatalog();
@@ -160,6 +196,7 @@ export default function App() {
     setCompileResponse(null);
     setCompileDiagnostics([]);
     setLoadError(null);
+    setRunConsole((current) => markPageDirty(current, DEFAULT_PAGE_ID));
   }, []);
 
   const updateOutputPathInput = useCallback(
@@ -207,6 +244,22 @@ export default function App() {
       }
       const draft = draftFromImportResponse(response);
       setConfigDraft(draft);
+      setRunConsole((current) =>
+        markPageRunnableConfig(
+          {
+            ...current,
+            pages: {
+              ...current.pages,
+              [DEFAULT_PAGE_ID]: {
+                ...(current.pages[DEFAULT_PAGE_ID] ?? createCanvasPage({ pageId: DEFAULT_PAGE_ID, title: "主画布" })),
+                draft,
+              },
+            },
+          },
+          DEFAULT_PAGE_ID,
+          { configPath, source: "import" },
+        ),
+      );
       setOutputPathInput(defaultOutputPathForDraft(draft));
       setGraph(null);
       setCollapsedGroupIds(new Set());
@@ -230,6 +283,18 @@ export default function App() {
         displayName: displayNameInput,
       });
       setConfigDraft(draft);
+      setRunConsole((current) => ({
+        ...current,
+        pages: {
+          ...current.pages,
+          [DEFAULT_PAGE_ID]: {
+            ...(current.pages[DEFAULT_PAGE_ID] ?? createCanvasPage({ pageId: DEFAULT_PAGE_ID, title: "主画布" })),
+            draft,
+            compileState: "dirty",
+            runnableConfig: null,
+          },
+        },
+      }));
       setOutputPathInput(defaultOutputPathForDraft(draft));
       setGraph(null);
       setCollapsedGroupIds(new Set());
@@ -265,11 +330,133 @@ export default function App() {
       setCompileDiagnostics([]);
       setCompileState("success");
       setCompileMessage(`已编译到 ${response.configPath}`);
+      setRunConsole((current) =>
+        markPageRunnableConfig(
+          {
+            ...current,
+            pages: {
+              ...current.pages,
+              [DEFAULT_PAGE_ID]: {
+                ...(current.pages[DEFAULT_PAGE_ID] ?? createCanvasPage({ pageId: DEFAULT_PAGE_ID, title: "主画布" })),
+                draft: configDraft,
+              },
+            },
+          },
+          DEFAULT_PAGE_ID,
+          { configPath: response.configPath, source: "compile" },
+        ),
+      );
     } catch (error) {
       setCompileState("error");
       setCompileMessage(error instanceof Error ? error.message : String(error));
     }
   }, [compileState, configDraft, outputPathInput]);
+
+  const startRunJobFromPage = useCallback(
+    async (jobType: JobType) => {
+      const guard = canStartRunJob(runConsole, DEFAULT_PAGE_ID);
+      if (!guard.ok) {
+        setRunMessage(guard.message);
+        return;
+      }
+      const page = runConsole.pages[DEFAULT_PAGE_ID];
+      const configPath = page.runnableConfig?.configPath;
+      if (!configPath) {
+        setRunMessage("当前画布没有可运行配置。");
+        return;
+      }
+      setRunMessage(jobType === "train" ? "正在启动训练作业..." : "正在启动推理作业...");
+      try {
+        const response = await startGuiJob({
+          pageId: DEFAULT_PAGE_ID,
+          jobType,
+          configPath,
+        });
+        setRunConsole((current) =>
+          registerStartedJob(current, DEFAULT_PAGE_ID, {
+            jobId: response.jobId,
+            jobType,
+            configPath,
+            outputDir: "",
+            devices: declaredDevicesFromDraft(configDraft, jobType),
+          }),
+        );
+        setJobEventCursors((current) => ({ ...current, [response.jobId]: 0 }));
+        setRunMessage(`作业 ${response.jobId} 已提交。`);
+      } catch (error) {
+        setRunMessage(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [configDraft, runConsole],
+  );
+
+  const stopRunJobFromPage = useCallback(async (jobId: string, mode: "graceful" | "force") => {
+    try {
+      await stopGuiJob({ jobId, mode });
+      setRunMessage(mode === "force" ? `已请求强制终止 ${jobId}。` : `已请求优雅停止 ${jobId}。`);
+    } catch (error) {
+      setRunMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  const refreshRunJobOutputs = useCallback(async (jobId: string) => {
+    try {
+      const response = await getGuiJobOutputs({ jobId });
+      setRunConsole((current) => attachJobOutputManifest(current, DEFAULT_PAGE_ID, jobId, response.manifest));
+      setRunMessage(`已刷新 ${jobId} 的输出清单。`);
+    } catch (error) {
+      setRunMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  const applyTrainingRunPolicyPatch = useCallback(
+    (patch: Partial<TrainingRunPolicyForm>) => {
+      if (!configDraft) {
+        return;
+      }
+      setConfigDraft(updateTrainingRunPolicy(configDraft, patch));
+      markDraftDirty("运行策略已修改，需要重新编译后才能运行。");
+    },
+    [configDraft, markDraftDirty],
+  );
+
+  const applyPredictRunPolicyPatch = useCallback(
+    (patch: Partial<PredictRunPolicyForm>) => {
+      if (!configDraft) {
+        return;
+      }
+      setConfigDraft(updatePredictRunPolicy(configDraft, patch));
+      markDraftDirty("推理策略已修改，需要重新编译后才能运行。");
+    },
+    [configDraft, markDraftDirty],
+  );
+
+  useEffect(() => {
+    const activeJobIds = Object.values(runConsole.pages)
+      .flatMap((page) => Object.values(page.jobs))
+      .filter((job) => isActiveJob(job.status))
+      .map((job) => job.jobId);
+    if (activeJobIds.length === 0) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      for (const jobId of activeJobIds) {
+        void getGuiJobEvents({ jobId, after: jobEventCursors[jobId] ?? 0 })
+          .then((response) => {
+            setJobEventCursors((current) => ({ ...current, [jobId]: response.next }));
+            setRunConsole((current) =>
+              response.events.reduce<RunConsoleState>((nextState, event) => applyRunConsoleEvent(nextState, event), current),
+            );
+          })
+          .catch((error) => {
+            setRunMessage(error instanceof Error ? error.message : String(error));
+          });
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [jobEventCursors, runConsole.pages]);
 
   const applyNodePatch = useCallback(
     (componentId: string, patch: NodePatch) => {
@@ -664,6 +851,13 @@ export default function App() {
         : "未创建会话";
   const hasCustomLayout = Object.keys(nodePositions).length > 0;
   const draftExperimentName = configDraft ? experimentNameOfDraft(configDraft) : null;
+  const activeRunPage = runConsole.pages[DEFAULT_PAGE_ID];
+  const runGuard = canStartRunJob(runConsole, DEFAULT_PAGE_ID);
+  const runJobs = Object.values(activeRunPage?.jobs ?? {}).sort((a, b) => a.jobId.localeCompare(b.jobId));
+  const runWarnings = resourceConflictWarnings(runConsole);
+  const hasActiveRun = runJobs.some((job) => isActiveJob(job.status));
+  const trainingPolicy = trainingRunPolicyFromDraft(configDraft);
+  const predictPolicy = predictRunPolicyFromDraft(configDraft);
 
   return (
     <main className="app-shell">
@@ -710,7 +904,7 @@ export default function App() {
         <div className="graph-panel">
           {graph ? (
             <ReactFlow
-              className="pixel-flow"
+              className={`pixel-flow${hasActiveRun ? " is-running" : ""}`}
               nodes={flowGraph.nodes}
               edges={flowGraph.edges}
               nodeTypes={nodeTypes}
@@ -787,6 +981,26 @@ export default function App() {
             onAddComponent={addSelectedComponent}
             onSetLoss={setSelectedLossNode}
           />
+          <RunConsolePanel
+            runnableConfigPath={activeRunPage?.runnableConfig?.configPath ?? null}
+            canRun={runGuard.ok}
+            blockedMessage={runGuard.ok ? null : runGuard.message}
+            runMessage={runMessage}
+            jobs={runJobs}
+            warnings={runWarnings}
+            onStartTrain={() => void startRunJobFromPage("train")}
+            onStartPredict={() => void startRunJobFromPage("predict")}
+            onStopJob={(jobId) => void stopRunJobFromPage(jobId, "graceful")}
+            onKillJob={(jobId) => void stopRunJobFromPage(jobId, "force")}
+            onRefreshOutputs={(jobId) => void refreshRunJobOutputs(jobId)}
+          />
+          <RunPolicyPanel
+            disabled={!configDraft}
+            trainingPolicy={trainingPolicy}
+            predictPolicy={predictPolicy}
+            onTrainingChange={applyTrainingRunPolicyPatch}
+            onPredictChange={applyPredictRunPolicyPatch}
+          />
           <PackageList
             graph={graph}
             catalogTemplates={catalog?.templates ?? []}
@@ -818,6 +1032,254 @@ function StatCard({ label, value, tone }: { label: string; value: number; tone?:
       <span>{label}</span>
       <strong className={tone}>{value}</strong>
     </div>
+  );
+}
+
+function RunConsolePanel({
+  runnableConfigPath,
+  canRun,
+  blockedMessage,
+  runMessage,
+  jobs,
+  warnings,
+  onStartTrain,
+  onStartPredict,
+  onStopJob,
+  onKillJob,
+  onRefreshOutputs,
+}: {
+  runnableConfigPath: string | null;
+  canRun: boolean;
+  blockedMessage: string | null;
+  runMessage: string | null;
+  jobs: RunJobSummary[];
+  warnings: Array<{ device: string; message: string }>;
+  onStartTrain: () => void;
+  onStartPredict: () => void;
+  onStopJob: (jobId: string) => void;
+  onKillJob: (jobId: string) => void;
+  onRefreshOutputs: (jobId: string) => void;
+}) {
+  return (
+    <section className="run-console">
+      <div className="panel-heading">
+        <h2>运行控制台</h2>
+        <span>{jobs.length}</span>
+      </div>
+      <div className="run-config-ref">
+        <span>可运行配置</span>
+        <strong>{runnableConfigPath ?? "等待导入或编译"}</strong>
+      </div>
+      <div className="run-actions">
+        <button className="pixel-button primary" type="button" disabled={!canRun} onClick={onStartTrain}>
+          开始训练
+        </button>
+        <button className="pixel-button" type="button" disabled={!canRun} onClick={onStartPredict}>
+          开始推理
+        </button>
+      </div>
+      {blockedMessage ? <p className="run-message warning">{blockedMessage}</p> : null}
+      {runMessage ? <p className="run-message">{runMessage}</p> : null}
+      {warnings.map((warning) => (
+        <p key={warning.device} className="run-message warning">
+          {warning.message}
+        </p>
+      ))}
+      <div className="run-job-list">
+        {jobs.length === 0 ? (
+          <p className="muted">当前画布还没有运行作业。</p>
+        ) : (
+          jobs.map((job) => (
+            <article key={job.jobId} className={`run-job ${job.status}`}>
+              <div>
+                <strong>{job.jobType === "train" ? "训练" : "推理"}</strong>
+                <span>{job.status}</span>
+              </div>
+              <small>{job.jobId}</small>
+              {job.outputDir ? <small>{job.outputDir}</small> : null}
+              <MetricPreview job={job} />
+              <div className="run-job-actions">
+                <button
+                  className="pixel-button ghost"
+                  type="button"
+                  disabled={!isActiveJob(job.status)}
+                  onClick={() => onStopJob(job.jobId)}
+                >
+                  优雅停止
+                </button>
+                <button
+                  className="pixel-button danger"
+                  type="button"
+                  disabled={!isActiveJob(job.status)}
+                  onClick={() => onKillJob(job.jobId)}
+                >
+                  强制终止
+                </button>
+                <button className="pixel-button ghost" type="button" onClick={() => onRefreshOutputs(job.jobId)}>
+                  刷新输出
+                </button>
+              </div>
+              <OutputManifestPreview job={job} />
+            </article>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function OutputManifestPreview({ job }: { job: RunJobSummary }) {
+  const manifest = job.outputManifest;
+  if (!manifest) {
+    return <small>输出清单等待刷新</small>;
+  }
+  const files = manifest.files;
+  const checkpointCount = files.checkpoints?.length ?? 0;
+  const predictCount = files.predict?.length ?? 0;
+  const logCount = files.logs?.length ?? 0;
+  return (
+    <div className="run-output-preview">
+      <small>config {files.config?.length ?? 0}</small>
+      <small>checkpoint {checkpointCount}</small>
+      <small>predict {predictCount}</small>
+      <small>log {logCount}</small>
+    </div>
+  );
+}
+
+function MetricPreview({ job }: { job: RunJobSummary }) {
+  const loss = job.metrics.loss?.at(-1);
+  if (!loss) {
+    return <small>暂无指标事件</small>;
+  }
+  return (
+    <small>
+      loss {loss.value.toFixed(4)}
+      {loss.step !== undefined ? ` · step ${loss.step}` : ""}
+    </small>
+  );
+}
+
+function RunPolicyPanel({
+  disabled,
+  trainingPolicy,
+  predictPolicy,
+  onTrainingChange,
+  onPredictChange,
+}: {
+  disabled: boolean;
+  trainingPolicy: TrainingRunPolicyForm;
+  predictPolicy: PredictRunPolicyForm;
+  onTrainingChange: (patch: Partial<TrainingRunPolicyForm>) => void;
+  onPredictChange: (patch: Partial<PredictRunPolicyForm>) => void;
+}) {
+  return (
+    <section className="run-policy-panel">
+      <div className="panel-heading">
+        <h2>运行策略</h2>
+        <span>{disabled ? "待会话" : "白名单"}</span>
+      </div>
+      <div className="policy-grid">
+        <label>
+          <span>训练设备</span>
+          <input
+            disabled={disabled}
+            value={trainingPolicy.devices}
+            placeholder="0,1"
+            onChange={(event) => onTrainingChange({ devices: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>batch size</span>
+          <input
+            disabled={disabled}
+            value={trainingPolicy.batchSize}
+            onChange={(event) => onTrainingChange({ batchSize: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>最大步数</span>
+          <input
+            disabled={disabled}
+            value={trainingPolicy.maxSteps}
+            onChange={(event) => onTrainingChange({ maxSteps: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>验证频率</span>
+          <input
+            disabled={disabled}
+            value={trainingPolicy.evaluationSteps}
+            onChange={(event) => onTrainingChange({ evaluationSteps: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>checkpoint 频率</span>
+          <input
+            disabled={disabled}
+            value={trainingPolicy.checkpointSteps}
+            onChange={(event) => onTrainingChange({ checkpointSteps: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>恢复 checkpoint</span>
+          <input
+            disabled={disabled}
+            value={trainingPolicy.resumeFromCheckpoint}
+            onChange={(event) => onTrainingChange({ resumeFromCheckpoint: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>推理输入</span>
+          <input
+            disabled={disabled}
+            value={predictPolicy.input}
+            onChange={(event) => onPredictChange({ input: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>推理 split</span>
+          <input
+            disabled={disabled}
+            value={predictPolicy.split}
+            onChange={(event) => onPredictChange({ split: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>推理输出目录</span>
+          <input
+            disabled={disabled}
+            value={predictPolicy.outputDir}
+            onChange={(event) => onPredictChange({ outputDir: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>推理设备</span>
+          <input
+            disabled={disabled}
+            value={predictPolicy.device}
+            onChange={(event) => onPredictChange({ device: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>推理 limit</span>
+          <input
+            disabled={disabled}
+            value={predictPolicy.limit}
+            onChange={(event) => onPredictChange({ limit: event.target.value })}
+          />
+        </label>
+        <label className="wide">
+          <span>predict.exports</span>
+          <textarea
+            disabled={disabled}
+            value={predictPolicy.exports}
+            placeholder="pred.mesh=obj"
+            onChange={(event) => onPredictChange({ exports: event.target.value })}
+          />
+        </label>
+      </div>
+    </section>
   );
 }
 
